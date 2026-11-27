@@ -4,6 +4,7 @@ import { Lock, Eye, EyeOff, X, User } from 'lucide-react';
 import ThemeToggle from '../components/common/ThemeToggle';
 
 const API = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
+const localLoginEnabled = import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_LOGIN === 'true';
 
 const routeForRole = (roleRaw, navigate) => {
     const role = (roleRaw || '').toLowerCase();
@@ -92,6 +93,17 @@ const Login = () => {
         return data;
     };
 
+    const signInLocally = async (id, pass) => {
+        const res = await fetch(`${API}/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: id, password: pass })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Local sign-in failed');
+        return data;
+    };
+
     const clearSessionKeepTheme = () => {
         const currentTheme = localStorage.getItem('theme');
         localStorage.clear();
@@ -125,7 +137,9 @@ const Login = () => {
 
         setLoginLoading(true);
         try {
-            const data = await signInWithKcc(trimmed, password);
+            const data = localLoginEnabled
+                ? await signInLocally(trimmed, password)
+                : await signInWithKcc(trimmed, password);
             persistSession(data);
             routeForRole(data.user?.role, navigate);
         } catch (err) {
@@ -280,7 +294,9 @@ const Login = () => {
                     </form>
 
                     <p className="mt-6 text-center text-xs text-gray-400 font-medium">
-                        Sign in with your KCC ID. Google or Facebook also creates your account automatically.
+                        {localLoginEnabled
+                            ? 'Local development: sign in with your Supabase email and password.'
+                            : 'Sign in with your KCC ID. Google or Facebook also creates your account automatically.'}
                     </p>
                 </div>
             </div>
