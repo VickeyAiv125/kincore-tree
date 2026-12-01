@@ -15,6 +15,29 @@ const DEFAULT_NOTIFICATIONS = {
     roles: true,
     subscription: true
 };
+
+const DEFAULT_COMMUNITY_LEVEL_TITLES = {
+    '1': { en: 'Initiate', zh: '初入宗亲' },
+    '2': { en: 'Participant', zh: '参与宗亲' },
+    '3': { en: 'Contributor', zh: '贡献宗亲' },
+    '4': { en: 'Historian', zh: '家族史官' },
+    '5': { en: 'Connector', zh: '家族联络人' },
+    '6': { en: 'Steward', zh: '家族管事' },
+    '7': { en: 'Custodian', zh: '家族守护者' },
+    '8': { en: 'Elder Contributor', zh: '宗亲长者' },
+    '9': { en: 'Lineage Guardian', zh: '族脉守护者' },
+    '10': { en: 'Legacy Pillar', zh: '家族基石' }
+};
+
+const withDefaultCommunityLevelTitles = (configured = {}) =>
+    Object.fromEntries(Object.entries(DEFAULT_COMMUNITY_LEVEL_TITLES).map(([level, defaults]) => {
+        const saved = configured?.[level] || {};
+        return [level, {
+            en: saved.en ?? defaults.en,
+            zh: saved.zh ?? defaults.zh
+        }];
+    }));
+
 const SettingGroup = ({ title, children }) => (
     <div className="mb-10">
         <h3 className="text-sm font-extrabold text-gray-900 dark:text-brand-darkText mb-6 uppercase tracking-wider">{title}</h3>
@@ -82,7 +105,8 @@ const Settings = () => {
         description: '',
         registration_rules: 'Admins Only',
         default_visibility: 'Family Only',
-        notifications: { ...DEFAULT_NOTIFICATIONS }
+        notifications: { ...DEFAULT_NOTIFICATIONS },
+        community_level_titles: withDefaultCommunityLevelTitles()
     });
     const [statusModal, setStatusModal] = useState({ show: false, type: 'success', title: '', message: '' });
     const [loading, setLoading] = useState(true);
@@ -115,7 +139,8 @@ const Settings = () => {
                     logo_url: data.settings.logo_url || '',
                     registration_rules: data.settings.registration_rules || 'Admins Only',
                     default_visibility: data.settings.default_visibility || 'Family Only',
-                    notifications: { ...DEFAULT_NOTIFICATIONS, ...(data.settings.notifications || {}) }
+                    notifications: { ...DEFAULT_NOTIFICATIONS, ...(data.settings.notifications || {}) },
+                    community_level_titles: withDefaultCommunityLevelTitles(data.settings.community_level_titles)
                 });
             }
         } catch (err) {
@@ -241,6 +266,19 @@ const Settings = () => {
         setSettings({ ...settings, [name]: value });
     };
 
+    const handleLevelTitleChange = (level, language, value) => {
+        setSettings((prev) => ({
+            ...prev,
+            community_level_titles: {
+                ...prev.community_level_titles,
+                [level]: {
+                    ...prev.community_level_titles[level],
+                    [language]: value
+                }
+            }
+        }));
+    };
+
     if (loading) {
         return (
             <div className="py-20 text-center">
@@ -310,6 +348,33 @@ const Settings = () => {
 
                 {/* Right Column */}
                 <div className="space-y-12">
+                    <SettingGroup title="Community Level Titles">
+                        <p className="text-xs text-gray-400 font-medium -mt-2 leading-relaxed">
+                            Customize the English and Chinese title shown for each community level in this family. Leave a field blank to use the standard title.
+                        </p>
+                        <div className="space-y-4">
+                            {Object.entries(DEFAULT_COMMUNITY_LEVEL_TITLES).map(([level, defaults]) => (
+                                <div key={level} className="grid grid-cols-1 md:grid-cols-[80px_1fr_1fr] gap-3 items-end rounded-2xl border border-gray-100 dark:border-brand-darkBorder p-4">
+                                    <div className="text-xs font-black uppercase tracking-widest text-gray-500 dark:text-gray-400 pb-3">
+                                        Level {level}
+                                    </div>
+                                    <SettingInput
+                                        label="English title"
+                                        placeholder={defaults.en}
+                                        value={settings.community_level_titles?.[level]?.en}
+                                        onChange={(e) => handleLevelTitleChange(level, 'en', e.target.value)}
+                                    />
+                                    <SettingInput
+                                        label="Chinese title"
+                                        placeholder={defaults.zh}
+                                        value={settings.community_level_titles?.[level]?.zh}
+                                        onChange={(e) => handleLevelTitleChange(level, 'zh', e.target.value)}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                    </SettingGroup>
+
                     <SettingGroup title="Registration & Privacy">
                         <div className="space-y-4">
                             <SelectField
