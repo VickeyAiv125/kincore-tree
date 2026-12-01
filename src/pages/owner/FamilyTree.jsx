@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getTreeWebviewContext } from '../../utils/treeWebviewNav';
+import { formatParentRelationship, treeText } from '../../utils/treeLocale';
 import { useTheme } from '../../context/ThemeContext';
 import TreeNodeAddModal from '../../components/tree/TreeNodeAddModal';
 import {
@@ -27,6 +28,11 @@ import {
 ───────────────────────────────────────────── */
 const API = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
 const token = () => new URLSearchParams(window.location.search).get('token') || localStorage.getItem('token');
+const getTreeViewStorageKey = () => {
+    const webviewSpaceId = window.location.pathname.match(/\/family-tree\/webview\/([^/]+)/)?.[1];
+    const familySpaceId = webviewSpaceId || localStorage.getItem('currentFamilySpaceId') || 'default';
+    return `kincore_tree_view_mode_${familySpaceId}`;
+};
 
 const getPersonName = (p) =>
     p?.full_name || `${p?.first_name || ''} ${p?.last_name || ''}`.trim() || 'Unknown';
@@ -66,22 +72,7 @@ const buildTree = (persons, relationships) => {
     const spouseOf = {};     // personId → [spouseId]
 
     const parentLinkLabels = {};
-    const linkLabel = (type) => {
-        const parts = String(type || '').toLowerCase().split(':');
-        if (parts[0] !== 'parent') return '';
-        const linkNames = {
-            biological: 'Biological',
-            adoptive: 'Adoptive',
-            'step-parent': 'Step-parent',
-            foster: 'Foster',
-            guardian: 'Guardian',
-            unknown: 'Unknown',
-        };
-        const roleNames = { father: 'Father', mother: 'Mother', parent: 'Parent' };
-        const link = linkNames[parts[1]] || '';
-        const role = roleNames[parts[2]] || '';
-        return [link, role].filter(Boolean).join(' ');
-    };
+    const linkLabel = formatParentRelationship;
 
     (relationships || []).forEach(rel => {
         const type = String(rel.relationship_type || rel.relation_type || '').toLowerCase();
@@ -440,8 +431,16 @@ const FamilyTree = () => {
     };
 
     const [svgLines, setSvgLines] = useState([]);
-    const [treeViewMode, setTreeViewMode] = useState('full'); // full | lineage | birthdays
+    const treeViewStorageKey = getTreeViewStorageKey();
+    const [treeViewMode, setTreeViewMode] = useState(() => {
+        const savedMode = sessionStorage.getItem(treeViewStorageKey);
+        return ['full', 'lineage', 'birthdays'].includes(savedMode) ? savedMode : 'full';
+    }); // full | lineage | birthdays
     const currentUserId = useMemo(() => getLoggedInUserId(), []);
+
+    useEffect(() => {
+        sessionStorage.setItem(treeViewStorageKey, treeViewMode);
+    }, [treeViewMode, treeViewStorageKey]);
 
     // Refs
     const nodeRefs = useRef({});
@@ -1261,7 +1260,7 @@ const FamilyTree = () => {
                                         <span className="text-[10px] font-black text-brand-orange uppercase tracking-widest">{selectedMember.branch}</span>
                                     </div>
                                     <div className="p-4 bg-gray-50 dark:bg-brand-darkBg rounded-2xl flex justify-between items-center border border-gray-100 dark:border-brand-darkBorder">
-                                        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Direct Lineage</span>
+                                        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">{treeText('tree.directLineageLabel')}</span>
                                         <span className="text-[10px] font-black text-brand-orange uppercase tracking-widest">
                                             {genIndex >= 0 ? ordinal(genIndex + 1) : 'Unknown'}
                                         </span>

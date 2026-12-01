@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Heart, User, X, ChevronLeft, Camera, Plus, Baby } from 'lucide-react';
+import { treeText } from '../../utils/treeLocale';
 
 const API = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
 const token = () => new URLSearchParams(window.location.search).get('token') || localStorage.getItem('token');
@@ -23,7 +24,7 @@ const ADD_CONFIG = {
         defaultGender: 'Other',
     },
     child: {
-        title: 'Add Child',
+        title: treeText('tree.addChild'),
         endpoint: '/clantree/add-child',
         defaultGender: 'Male',
     },
@@ -46,7 +47,7 @@ const PARENT_ROLE_OPTIONS = [
 const PARENT_RELATIONSHIP_OPTIONS = [
     { value: 'biological', label: 'Biological' },
     { value: 'adoptive', label: 'Adoptive' },
-    { value: 'step-parent', label: 'Step-parent' },
+    { value: 'step-parent', label: treeText('relationship.stepParent', { fallback: 'Step-parent' }) },
     { value: 'foster', label: 'Foster' },
     { value: 'guardian', label: 'Guardian' },
     { value: 'unknown', label: 'Unknown' },
@@ -562,7 +563,7 @@ const TreeNodeAddModal = ({
                                 },
                                 {
                                     type: 'child',
-                                    title: 'Add Child',
+                                    title: treeText('tree.addChild'),
                                     subtitle: 'Add son or daughter',
                                     Icon: Baby,
                                 },

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { treeText } from '../../utils/treeLocale';
 import {
     Bell,
     Briefcase,
@@ -70,7 +71,7 @@ export const formatLifeMeta = (person) => {
     }
     const age = new Date().getFullYear() - year;
     if (age >= 0 && age <= 35) {
-        return { text: `${age} y/o`, accent: true };
+        return { text: treeText('tree.age', { age }), accent: true };
     }
     return { text: `${year} - Present`, accent: false };
 };
@@ -244,15 +245,15 @@ export const AppAddChildNode = ({ onClick }) => (
         <span className="w-[68px] h-[68px] rounded-full border-[2.5px] border-dashed border-[#E8C547] text-[#E8C547] flex items-center justify-center bg-[#FFF8E0]">
             <Plus size={24} strokeWidth={2.4} />
         </span>
-        <span className="text-[13px] font-bold text-[#FF622E] mt-0.5">Add Child</span>
+        <span className="text-[13px] font-bold text-[#FF622E] mt-0.5">{treeText('tree.addChild')}</span>
     </button>
 );
 
 export const AppTreeTabs = ({ value, onChange, onFilterClick }) => {
     const tabs = [
-        { id: 'full', label: 'Full View' },
-        { id: 'lineage', label: 'Direct Lineage' },
-        { id: 'birthdays', label: 'Birthdays' },
+        { id: 'full', label: treeText('tree.fullView') },
+        { id: 'lineage', label: treeText('tree.directLineage') },
+        { id: 'birthdays', label: treeText('tree.birthdays') },
     ];
     return (
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-1 pb-0.5">
