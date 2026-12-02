@@ -432,6 +432,7 @@ const FamilyTree = () => {
     };
 
     const [svgLines, setSvgLines] = useState([]);
+    const visibleGenerationsRef = useRef([]);
     const treeViewStorageKey = getTreeViewStorageKey();
     const [treeViewMode, setTreeViewMode] = useState(() => {
         const savedMode = sessionStorage.getItem(treeViewStorageKey);
@@ -530,8 +531,14 @@ const FamilyTree = () => {
         const z = zoomRef.current; // zoom scaling factor
         const lines = [];
         const processedParents = new Set();
+        const renderedGenerations = visibleGenerationsRef.current;
+        const visibleIds = new Set(renderedGenerations.flatMap((row) => row.map((node) => node.id)));
 
-        treeStructure.generations.forEach(gen => {
+        // Draw connectors only for nodes rendered in the active view. In Direct
+        // Lineage, nodeRefs can still contain elements from the previous full
+        // tree render; using the full generations here creates lines to hidden
+        // ancestors (for example a step-parent outside the selected lineage).
+        renderedGenerations.forEach(gen => {
             gen.forEach(person => {
                 if (processedParents.has(person.id)) return;
 
@@ -540,9 +547,13 @@ const FamilyTree = () => {
                 if (spouseId) processedParents.add(spouseId);
                 processedParents.add(person.id);
 
-                const childIdSet = new Set(treeStructure.childrenOf[person.id] || []);
+                const childIdSet = new Set(
+                    (treeStructure.childrenOf[person.id] || []).filter((id) => visibleIds.has(id))
+                );
                 if (spouseId) {
-                    (treeStructure.childrenOf[spouseId] || []).forEach((id) => childIdSet.add(id));
+                    (treeStructure.childrenOf[spouseId] || []).forEach((id) => {
+                        if (visibleIds.has(id)) childIdSet.add(id);
+                    });
                 }
                 const childIds = [...childIdSet];
                 if (!childIds.length) return;
@@ -584,22 +595,29 @@ const FamilyTree = () => {
 
                 if (!childCenters.length) return;
 
-                // Bridge halfway between parents and children
-                const midY = parentAttachY + (childCenters[0].top - parentAttachY) / 2;
+                // A parent can have children in different generation rows (for
+                // example, step-parent links). Give each rendered row its own
+                // bridge so a connector never crosses past a child to another row.
+                const childRows = new Map();
+                childCenters.forEach((child) => {
+                    const rowKey = Math.round(child.top);
+                    if (!childRows.has(rowKey)) childRows.set(rowKey, []);
+                    childRows.get(rowKey).push(child);
+                });
 
-                // Vertical from parent (or couple heart) down to the horizontal bridge
-                lines.push({ x1: parentCX, y1: parentAttachY, x2: parentCX, y2: midY });
+                childRows.forEach((rowChildren) => {
+                    const rowTop = Math.min(...rowChildren.map((child) => child.top));
+                    const midY = parentAttachY + (rowTop - parentAttachY) / 2;
+                    lines.push({ x1: parentCX, y1: parentAttachY, x2: parentCX, y2: midY });
 
-                const allX = [parentCX, ...childCenters.map(c => c.cx)];
-                const minX = Math.min(...allX);
-                const maxX = Math.max(...allX);
+                    const allX = [parentCX, ...rowChildren.map((child) => child.cx)];
+                    const minX = Math.min(...allX);
+                    const maxX = Math.max(...allX);
+                    if (minX !== maxX) lines.push({ x1: minX, y1: midY, x2: maxX, y2: midY });
 
-                if (minX !== maxX) {
-                    lines.push({ x1: minX, y1: midY, x2: maxX, y2: midY });
-                }
-
-                childCenters.forEach(c => {
-                    lines.push({ x1: c.cx, y1: midY, x2: c.cx, y2: c.top, label: c.label });
+                    rowChildren.forEach((child) => {
+                        lines.push({ x1: child.cx, y1: midY, x2: child.cx, y2: child.top, label: child.label });
+                    });
                 });
             });
         });
@@ -659,6 +677,7 @@ const FamilyTree = () => {
         }
         return gens;
     }, [treeStructure, treeViewMode, currentUserId, persons, selectedMember]);
+    visibleGenerationsRef.current = visibleGenerations;
 
     useEffect(() => {
         const id = setTimeout(computeLines, 200);
@@ -1018,18 +1037,15 @@ const FamilyTree = () => {
                                 style={{ left: 0, top: 0, width: '100%', height: '100%', zIndex: 1, overflow: 'visible' }}
                             >
                                 {svgLines.map((line, i) => {
-                                    const isVertical = line.x1 === line.x2;
-                                    const y1 = isVertical && line.y1 < line.y2 ? line.y1 + 4 : line.y1;
-                                    const y2 = isVertical && line.y2 > line.y1 ? line.y2 - 4 : line.y2;
                                     const midX = (line.x1 + line.x2) / 2;
-                                    const midY = (y1 + y2) / 2;
+                                    const midY = (line.y1 + line.y2) / 2;
                                     return (
                                         <g key={i}>
                                             <line
                                                 x1={line.x1}
-                                                y1={y1}
+                                                y1={line.y1}
                                                 x2={line.x2}
-                                                y2={y2}
+                                                y2={line.y2}
                                                 stroke={isAppView ? (theme === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(160,160,170,0.85)') : 'rgba(251,146,60,0.6)'}
                                                 strokeWidth={isAppView ? '1.75' : '2.5'}
                                                 strokeLinecap="round"
