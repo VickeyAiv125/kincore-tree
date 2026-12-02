@@ -84,7 +84,7 @@ const getPersonName = (p) =>
 
 const validateEmail = (email) => {
     const clean = email?.trim();
-    if (!clean) return 'Email is required.';
+    if (!clean) return null;
     const regex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     if (!regex.test(clean)) return 'Please enter a valid email address.';
     return null;
@@ -334,11 +334,11 @@ const buildSubmitBody = (addType, form, familySpaceId, personId, avatarUrl) => {
         target_person_id: personId,
         first_name: form.first_name.trim(),
         last_name: form.last_name.trim(),
-        email: form.email.trim(),
         gender: form.gender,
         is_alive: form.is_alive,
     };
 
+    appendIfPresent(body, 'email', form.email.trim());
     appendIfPresent(body, 'avatar_url', avatarUrl);
 
     if (addType === 'parent') {
@@ -607,13 +607,12 @@ const TreeNodeAddModal = ({
                                 <Field label="Last name *" name="last_name" value={form.last_name} onChange={handleChange} placeholder="Last name" required />
                             </div>
                             <Field
-                                label="Email *"
+                                label="Email (optional)"
                                 name="email"
                                 type="email"
                                 value={form.email}
                                 onChange={handleChange}
                                 placeholder="email@example.com"
-                                required
                             />
 
                             {addType === 'parent' ? (
