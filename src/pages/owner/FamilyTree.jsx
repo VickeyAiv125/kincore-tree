@@ -20,7 +20,7 @@ import {
     Plus, Minus, Baby, Shield, Lock, UserCheck, MapPin, FileText,
     // Palette, // tree background picker — commented out, restore with TREE_BACKGROUNDS
     Skull, Calendar, RefreshCw, Undo2, Save, Info, UserPlus, Search, GitMerge, Heart, ChevronUp,
-    CheckCircle2, AlertTriangle, UserRoundPlus
+    CheckCircle2, AlertTriangle, UserRoundPlus, X
 } from 'lucide-react';
 
 /* ─────────────────────────────────────────────
@@ -438,6 +438,8 @@ const FamilyTree = () => {
         const savedMode = sessionStorage.getItem(treeViewStorageKey);
         return ['full', 'lineage', 'birthdays'].includes(savedMode) ? savedMode : 'full';
     }); // full | lineage | birthdays
+    const [treeToolbarPanel, setTreeToolbarPanel] = useState(null); // menu | filter
+    const [treeMemberFilter, setTreeMemberFilter] = useState('all'); // all | living | deceased
     const currentUserId = useMemo(() => getLoggedInUserId(), []);
 
     useEffect(() => {
@@ -641,42 +643,49 @@ const FamilyTree = () => {
 
     const visibleGenerations = useMemo(() => {
         const gens = treeStructure.generations || [];
+        let viewGenerations = gens;
         if (treeViewMode === 'birthdays') {
-            return gens
+            viewGenerations = gens
                 .map((gen) => gen.filter((p) => p.birth_date || p.date_of_birth))
                 .filter((gen) => gen.length > 0);
-        }
-        if (treeViewMode === 'lineage' && currentUserId) {
+        } else if (treeViewMode === 'lineage' && currentUserId) {
             const youPerson = persons.find((p) => isYou(p, currentUserId)) || selectedMember;
-            if (!youPerson?.id) return gens;
-            const keep = new Set([youPerson.id]);
-            const walkUp = (id) => {
-                (treeStructure.parentsOf[id] || []).forEach((pid) => {
-                    if (!keep.has(pid)) {
-                        keep.add(pid);
-                        walkUp(pid);
-                    }
+            if (youPerson?.id) {
+                const keep = new Set([youPerson.id]);
+                const walkUp = (id) => {
+                    (treeStructure.parentsOf[id] || []).forEach((pid) => {
+                        if (!keep.has(pid)) {
+                            keep.add(pid);
+                            walkUp(pid);
+                        }
+                    });
+                };
+                const walkDown = (id) => {
+                    (treeStructure.childrenOf[id] || []).forEach((cid) => {
+                        if (!keep.has(cid)) {
+                            keep.add(cid);
+                            walkDown(cid);
+                        }
+                    });
+                };
+                walkUp(youPerson.id);
+                walkDown(youPerson.id);
+                keep.forEach((id) => {
+                    (treeStructure.spouseOf[id] || []).forEach((sid) => keep.add(sid));
                 });
-            };
-            const walkDown = (id) => {
-                (treeStructure.childrenOf[id] || []).forEach((cid) => {
-                    if (!keep.has(cid)) {
-                        keep.add(cid);
-                        walkDown(cid);
-                    }
-                });
-            };
-            walkUp(youPerson.id);
-            walkDown(youPerson.id);
-            keep.forEach((id) => {
-                (treeStructure.spouseOf[id] || []).forEach((sid) => keep.add(sid));
-            });
-            return gens
-                .map((gen) => gen.filter((p) => keep.has(p.id)))
-                .filter((gen) => gen.length > 0);
+                viewGenerations = gens
+                    .map((gen) => gen.filter((p) => keep.has(p.id)))
+                    .filter((gen) => gen.length > 0);
+            }
         }
-        return gens;
-    }, [treeStructure, treeViewMode, currentUserId, persons, selectedMember]);
+        if (!isAppView || treeMemberFilter === 'all') return viewGenerations;
+        return viewGenerations
+            .map((gen) => gen.filter((p) => {
+                const deceased = getStatus(p).isDeceased;
+                return treeMemberFilter === 'deceased' ? deceased : !deceased;
+            }))
+            .filter((gen) => gen.length > 0);
+    }, [treeStructure, treeViewMode, currentUserId, persons, selectedMember, isAppView, treeMemberFilter]);
     visibleGenerationsRef.current = visibleGenerations;
 
     useEffect(() => {
@@ -883,7 +892,9 @@ const FamilyTree = () => {
                                 generations={totalGenerations}
                                 members={totalMembers}
                                 searchActive={memberSearchOpen}
+                                onMenuClick={() => setTreeToolbarPanel((panel) => panel === 'menu' ? null : 'menu')}
                                 onSearchClick={() => {
+                                    setTreeToolbarPanel(null);
                                     setMemberSearchOpen((open) => {
                                         if (open) setMemberSearchQuery('');
                                         return !open;
@@ -905,7 +916,58 @@ const FamilyTree = () => {
                                     setAppProfileMember(mapped);
                                 }}
                             />
-                            <AppTreeTabs value={treeViewMode} onChange={setTreeViewMode} />
+                            <AppTreeTabs
+                                value={treeViewMode}
+                                filterActive={treeMemberFilter !== 'all'}
+                                onChange={(mode) => {
+                                    setTreeViewMode(mode);
+                                    setTreeToolbarPanel(null);
+                                }}
+                                onFilterClick={() => setTreeToolbarPanel((panel) => panel === 'filter' ? null : 'filter')}
+                            />
+                            {treeToolbarPanel && (
+                                <div className="rounded-2xl border border-[#E6E1DB] dark:border-brand-darkBorder bg-white dark:bg-brand-darkCard p-3 shadow-xl" role="region" aria-label={treeToolbarPanel === 'menu' ? treeText('tree.menu') : treeText('tree.filters')}>
+                                    <div className="flex items-center justify-between mb-2">
+                                        <span className="text-sm font-bold text-[#1F1D2B] dark:text-brand-darkText">
+                                            {treeToolbarPanel === 'menu' ? treeText('tree.menu') : treeText('tree.filters')}
+                                        </span>
+                                        <button type="button" onClick={() => setTreeToolbarPanel(null)} aria-label={treeText('tree.close')} className="p-1 text-[#6F6A78] dark:text-brand-darkMuted">
+                                            <X size={18} />
+                                        </button>
+                                    </div>
+                                    {treeToolbarPanel === 'menu' ? (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {[
+                                                ['full', treeText('tree.fullView')],
+                                                ['lineage', treeText('tree.directLineage')],
+                                                ['birthdays', treeText('tree.birthdays')],
+                                            ].map(([mode, label]) => (
+                                                <button key={mode} type="button" onClick={() => { setTreeViewMode(mode); setTreeToolbarPanel(null); }} className={`rounded-xl px-3 py-2 text-left text-sm ${treeViewMode === mode ? 'bg-[#FFF1EA] text-[#FF6A2B] font-bold' : 'text-[#2A2734] dark:text-brand-darkText'}`}>
+                                                    {label}
+                                                </button>
+                                            ))}
+                                            <button type="button" onClick={() => { setTreeToolbarPanel(null); setMemberSearchOpen(true); }} className="rounded-xl px-3 py-2 text-left text-sm text-[#2A2734] dark:text-brand-darkText">
+                                                {treeText('tree.searchMembers')}
+                                            </button>
+                                            <button type="button" onClick={() => { resetView(); setTreeToolbarPanel(null); }} className="rounded-xl px-3 py-2 text-left text-sm text-[#2A2734] dark:text-brand-darkText">
+                                                {treeText('tree.centerTree')}
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-wrap gap-2">
+                                            {[
+                                                ['all', treeText('tree.allMembers')],
+                                                ['living', treeText('tree.living')],
+                                                ['deceased', treeText('tree.deceased')],
+                                            ].map(([filter, label]) => (
+                                                <button key={filter} type="button" onClick={() => { setTreeMemberFilter(filter); setTreeToolbarPanel(null); }} aria-pressed={treeMemberFilter === filter} className={`rounded-full border px-3 py-2 text-sm ${treeMemberFilter === filter ? 'border-[#FF6A2B] bg-[#FFF1EA] text-[#FF6A2B] font-bold' : 'border-[#E6E1DB] dark:border-brand-darkBorder text-[#2A2734] dark:text-brand-darkText'}`}>
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1138,6 +1200,13 @@ const FamilyTree = () => {
                                         </div>
                                     );
                                 })
+                            ) : (isAppView && persons.length > 0 && treeMemberFilter !== 'all') ? (
+                                <div className="flex flex-col items-center gap-4 py-24 text-center">
+                                    <p className="text-sm font-semibold text-gray-500 dark:text-brand-darkMuted">{treeText('tree.noFilterMatches')}</p>
+                                    <button type="button" onClick={() => setTreeMemberFilter('all')} className="rounded-full bg-[#FF6A2B] px-4 py-2 text-sm font-bold text-white">
+                                        {treeText('tree.clearFilter')}
+                                    </button>
+                                </div>
                             ) : (
                                 /* Empty state */
                                 <div className="flex flex-col items-center space-y-6 py-24">

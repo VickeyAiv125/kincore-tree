@@ -249,36 +249,39 @@ export const AppAddChildNode = ({ onClick }) => (
     </button>
 );
 
-export const AppTreeTabs = ({ value, onChange, onFilterClick }) => {
+export const AppTreeTabs = ({ value, onChange, onFilterClick, filterActive = false }) => {
     const tabs = [
         { id: 'full', label: treeText('tree.fullView') },
         { id: 'lineage', label: treeText('tree.directLineage') },
         { id: 'birthdays', label: treeText('tree.birthdays') },
     ];
     return (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-1 pb-0.5">
-            {tabs.map((tab) => {
-                const active = value === tab.id;
-                return (
-                    <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => onChange?.(tab.id)}
-                        className={`shrink-0 px-[18px] py-[9px] rounded-full text-[13px] font-semibold transition-colors ${
-                            active
-                                ? 'bg-[#FF6A2B] text-white shadow-[0_6px_16px_rgba(255,106,43,0.35)]'
-                                : 'bg-white dark:bg-brand-darkCard text-[#6F6A78] dark:text-brand-darkMuted border border-[#E6E1DB] dark:border-brand-darkBorder'
-                        }`}
-                    >
-                        {tab.label}
-                    </button>
-                );
-            })}
+        <div className="flex items-center gap-2 min-w-0 px-1 pb-0.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
+                {tabs.map((tab) => {
+                    const active = value === tab.id;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => onChange?.(tab.id)}
+                            className={`shrink-0 px-[18px] py-[9px] rounded-full text-[13px] font-semibold transition-colors ${
+                                active
+                                    ? 'bg-[#FF6A2B] text-white shadow-[0_6px_16px_rgba(255,106,43,0.35)]'
+                                    : 'bg-white dark:bg-brand-darkCard text-[#6F6A78] dark:text-brand-darkMuted border border-[#E6E1DB] dark:border-brand-darkBorder'
+                            }`}
+                        >
+                            {tab.label}
+                        </button>
+                    );
+                })}
+            </div>
             <button
                 type="button"
                 onClick={onFilterClick}
-                className="shrink-0 ml-auto w-9 h-9 rounded-full bg-white dark:bg-brand-darkCard border border-[#E6E1DB] dark:border-brand-darkBorder text-[#6F6A78] dark:text-brand-darkMuted flex items-center justify-center"
-                aria-label="Filter"
+                className={`shrink-0 w-9 h-9 rounded-full border flex items-center justify-center ${filterActive ? 'bg-[#FFF1EA] border-[#FF6A2B] text-[#FF6A2B]' : 'bg-white dark:bg-brand-darkCard border-[#E6E1DB] dark:border-brand-darkBorder text-[#6F6A78] dark:text-brand-darkMuted'}`}
+                aria-label={treeText('tree.filters')}
+                aria-pressed={filterActive}
             >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                     <path d="M4 6h16M7 12h10M10 18h4" />
@@ -294,6 +297,7 @@ export const AppTreeHeader = ({
     generations = 0,
     members = 0,
     onSearchClick,
+    onMenuClick,
     onNotifyClick,
     hasNotifications = false,
     searchActive = false,
@@ -302,12 +306,8 @@ export const AppTreeHeader = ({
         <button
             type="button"
             className="w-9 h-9 bg-transparent border-0 text-[#2A2734] dark:text-brand-darkText flex items-center justify-center shrink-0 p-0"
-            aria-label="Menu"
-            onClick={() => {
-                try {
-                    window.parent?.postMessage({ type: 'kincore-tree-menu' }, '*');
-                } catch (_) { /* ignore */ }
-            }}
+            aria-label={treeText('tree.menu')}
+            onClick={onMenuClick}
         >
             <Menu size={22} strokeWidth={2.2} />
         </button>
