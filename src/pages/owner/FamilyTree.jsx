@@ -4,6 +4,7 @@ import { getTreeWebviewContext } from '../../utils/treeWebviewNav';
 import { formatParentRelationship, treeText } from '../../utils/treeLocale';
 import { useTheme } from '../../context/ThemeContext';
 import TreeNodeAddModal from '../../components/tree/TreeNodeAddModal';
+import AppTreeMemberDirectory from '../../components/tree/AppTreeMemberDirectory';
 import {
     AppAddChildNode,
     AppAvatarNode,
@@ -334,6 +335,8 @@ const FamilyTree = () => {
     // const [bgPickerOpen, setBgPickerOpen] = useState(false);
     const [memberSearchOpen, setMemberSearchOpen] = useState(false);
     const [memberSearchQuery, setMemberSearchQuery] = useState('');
+    const [memberDirectoryQuery, setMemberDirectoryQuery] = useState(null);
+    const [pendingFocusMemberId, setPendingFocusMemberId] = useState(null);
     const [appProfileMember, setAppProfileMember] = useState(null);
 
     // UI
@@ -693,6 +696,25 @@ const FamilyTree = () => {
         return () => clearTimeout(id);
     }, [computeLines, zoom, position, treeViewMode, visibleGenerations]);
 
+    useEffect(() => {
+        if (!pendingFocusMemberId) return;
+        const frame = requestAnimationFrame(() => {
+            const node = nodeRefs.current[pendingFocusMemberId];
+            const canvas = wrapperRef.current?.parentElement;
+            if (node?.isConnected && canvas) {
+                const nodeRect = node.getBoundingClientRect();
+                const canvasRect = canvas.getBoundingClientRect();
+                const scale = zoomRef.current;
+                setPosition((current) => ({
+                    x: current.x + (canvasRect.left + canvasRect.width / 2 - nodeRect.left - nodeRect.width / 2) / scale,
+                    y: current.y + (canvasRect.top + canvasRect.height / 2 - nodeRect.top - nodeRect.height / 2) / scale,
+                }));
+            }
+            setPendingFocusMemberId(null);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [pendingFocusMemberId, visibleGenerations]);
+
 
     /* ── Pan / Zoom ── */
     const handleZoom = (delta) => setZoom(prev => Math.min(Math.max(prev + delta, 0.3), 2.5));
@@ -744,6 +766,17 @@ const FamilyTree = () => {
         if (isAppView) {
             setAppProfileMember(mapped);
         }
+    };
+
+    const openMemberFromSearch = (person) => {
+        const existingPerson = persons.find((entry) => entry.id === person.id);
+        const mapped = mapToMember(existingPerson || { ...person, directory_summary: true });
+        setSelectedMember(mapped);
+        setAppProfileMember(mapped);
+        setMemberSearchOpen(false);
+        setTreeViewMode('full');
+        setTreeMemberFilter('all');
+        setPendingFocusMemberId(person.id);
     };
 
     const memberSearchResults = useMemo(() => {
@@ -911,9 +944,12 @@ const FamilyTree = () => {
                                     setMemberSearchQuery('');
                                 }}
                                 onSelect={(person) => {
-                                    const mapped = mapToMember(person);
-                                    setSelectedMember(mapped);
-                                    setAppProfileMember(mapped);
+                                    openMemberFromSearch(person);
+                                }}
+                                onViewAll={() => {
+                                    setMemberDirectoryQuery(memberSearchQuery);
+                                    setMemberSearchOpen(false);
+                                    setTreeToolbarPanel(null);
                                 }}
                             />
                             <AppTreeTabs
@@ -948,6 +984,9 @@ const FamilyTree = () => {
                                             ))}
                                             <button type="button" onClick={() => { setTreeToolbarPanel(null); setMemberSearchOpen(true); }} className="rounded-xl px-3 py-2 text-left text-sm text-[#2A2734] dark:text-brand-darkText">
                                                 {treeText('tree.searchMembers')}
+                                            </button>
+                                            <button type="button" onClick={() => { setMemberDirectoryQuery(''); setMemberSearchOpen(false); setTreeToolbarPanel(null); }} className="rounded-xl px-3 py-2 text-left text-sm text-[#2A2734] dark:text-brand-darkText">
+                                                {treeText('tree.viewFullList')}
                                             </button>
                                             <button type="button" onClick={() => { resetView(); setTreeToolbarPanel(null); }} className="rounded-xl px-3 py-2 text-left text-sm text-[#2A2734] dark:text-brand-darkText">
                                                 {treeText('tree.centerTree')}
@@ -1230,6 +1269,21 @@ const FamilyTree = () => {
                 </div>
             </div>
 
+            {isAppView && memberDirectoryQuery !== null && (
+                <AppTreeMemberDirectory
+                    familySpaceId={activeFamilySpaceId || getTreeWebviewContext().spaceId || ''}
+                    apiBase={API}
+                    authToken={token()}
+                    linkedMembers={persons.filter((person) => person.is_synthesized)}
+                    initialQuery={memberDirectoryQuery}
+                    onClose={() => setMemberDirectoryQuery(null)}
+                    onSelect={(member) => {
+                        openMemberFromSearch(member);
+                        setMemberDirectoryQuery(null);
+                    }}
+                />
+            )}
+
             <TreeNodeAddModal
                 open={!!addModal}
                 person={addModal?.person}
@@ -1245,6 +1299,7 @@ const FamilyTree = () => {
             {isAppView && (
                 <AppMemberProfileSheet
                     member={appProfileMember}
+                    readOnly={Boolean(appProfileMember?.directory_summary)}
                     onClose={() => setAppProfileMember(null)}
                     onSave={saveAppProfile}
                     canRemove={

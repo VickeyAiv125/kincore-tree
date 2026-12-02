@@ -363,6 +363,7 @@ export const AppTreeMemberSearch = ({
     results = [],
     onSelect,
     onClose,
+    onViewAll,
 }) => {
     if (!open) return null;
 
@@ -422,6 +423,9 @@ export const AppTreeMemberSearch = ({
                     })
                 )}
             </div>
+            <button type="button" onClick={onViewAll} className="w-full border-t border-[#F0EBE5] dark:border-brand-darkBorder px-4 py-3 text-left text-sm font-bold text-[#FF6A2B] hover:bg-[#FFF6F1] dark:hover:bg-brand-darkBg">
+                {treeText('tree.viewFullList')}
+            </button>
         </div>
     );
 };
@@ -440,6 +444,7 @@ export const AppMemberProfileSheet = ({
     onSave,
     onRemove,
     canRemove = false,
+    readOnly = false,
 }) => {
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -575,7 +580,7 @@ export const AppMemberProfileSheet = ({
                     </div>
                 </div>
 
-                {editing ? (
+                {readOnly ? null : editing ? (
                     <div className="space-y-3 mb-5">
                         {[
                             ['name', 'Full name', 'text'],
@@ -642,7 +647,7 @@ export const AppMemberProfileSheet = ({
                         View profile
                     </button>
                 )}
-                {!editing && (
+                {!readOnly && !editing && (
                 <button
                     type="button"
                     onClick={() => onAddRelative?.(member)}
@@ -652,7 +657,7 @@ export const AppMemberProfileSheet = ({
                     Add relative to this person
                 </button>
                 )}
-                {!editing && canRemove && onRemove ? (
+                {!readOnly && !editing && canRemove && onRemove ? (
                     <button
                         type="button"
                         onClick={removeFromTree}
