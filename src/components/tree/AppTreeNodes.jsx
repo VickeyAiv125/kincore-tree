@@ -498,8 +498,11 @@ export const AppMemberProfileSheet = ({
     const removeFromTree = async () => {
         if (!onRemove || !canRemove) return;
         const label = name || 'this person';
+        const details = member.is_synthesized
+            ? 'This only hides the automatically listed tree node. Their family membership and account will remain.'
+            : 'Their links will be removed. Relatives who are only connected through them will also be removed.';
         const ok = window.confirm(
-            `Remove ${label} from the family tree?\n\nTheir links will be removed. Relatives who are only connected through them will also be removed. This cannot be undone.`
+            `Remove ${label} from the family tree?\n\n${details} This cannot be undone.`
         );
         if (!ok) return;
         setRemoving(true);

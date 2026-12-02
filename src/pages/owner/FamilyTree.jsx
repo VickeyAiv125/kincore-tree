@@ -322,6 +322,7 @@ const FamilyTree = () => {
     // Data
     const [persons, setPersons] = useState([]);
     const [relationships, setRelationships] = useState([]);
+    const [canManageClaimedPeople, setCanManageClaimedPeople] = useState(false);
     const [familyName, setFamilyName] = useState('');
     const [activeFamilySpaceId, setActiveFamilySpaceId] = useState('');
     const [addModal, setAddModal] = useState(null);
@@ -494,6 +495,7 @@ const FamilyTree = () => {
             const r = data.relationships || [];
             setPersons(p);
             setRelationships(r);
+            setCanManageClaimedPeople(data.can_manage_claimed_people === true);
             if (data.family_name) setFamilyName(String(data.family_name));
             if (p.length > 0) {
                 setSelectedMember((prev) => prev || mapToMember(p[0]));
@@ -733,8 +735,8 @@ const FamilyTree = () => {
         const personId = member?.id;
         const familySpaceId = activeFamilySpaceId || getTreeWebviewContext().spaceId || '';
         if (!personId || !familySpaceId) throw new Error('Could not remove this person');
-        if (member?.is_synthesized || member?.is_virtual) {
-            throw new Error('This entry is a membership placeholder, not a tree person.');
+        if (member?.is_virtual || (member?.is_synthesized && !canManageClaimedPeople)) {
+            throw new Error('You do not have permission to remove this profile from the tree.');
         }
         const res = await fetch(`${API}/clantree/person/${personId}?family_space_id=${encodeURIComponent(familySpaceId)}`, {
             method: 'DELETE',
@@ -1162,9 +1164,11 @@ const FamilyTree = () => {
                     onSave={saveAppProfile}
                     canRemove={
                         Boolean(appProfileMember?.id)
-                        && !appProfileMember?.is_synthesized
                         && !appProfileMember?.is_virtual
-                        && !isYou(appProfileMember, currentUserId)
+                        && (
+                            (!appProfileMember?.is_synthesized && !isYou(appProfileMember, currentUserId))
+                            || canManageClaimedPeople
+                        )
                     }
                     onRemove={removeAppMember}
                     onAddRelative={(member) => {
