@@ -186,21 +186,55 @@ const BranchApprovals = () => {
             });
             const data = await response.json();
             
-            const formatted = data.map(req => {
+            const formatted = (Array.isArray(data) ? data : []).map(req => {
                 let description = 'Branch details update';
                 let before = req.current_value?.name || 'Branch';
                 let after = req.proposed_value?.name || 'Branch';
+                const requestLabels = {
+                    add_parent: 'Add parent relationship',
+                    add_child: 'Add child relationship',
+                    add_family_member: 'Add family member',
+                    update_parent_relationship: 'Change parent relationship',
+                    delete_parent_relationship: 'Remove parent relationship',
+                    edit_member: 'Member profile update',
+                };
+                const involvedNames = (req.involved_people || [])
+                    .map(person => person.full_name || `${person.first_name || ''} ${person.last_name || ''}`.trim())
+                    .filter(Boolean);
+                let requestName = req.branch?.name || 'Family tree';
                 
                 if (req.request_type === 'edit_member') {
                     description = 'Member Profile Update';
                     before = req.current_value?.full_name || 'Member';
                     after = req.proposed_value?.full_name || 'Member';
+                } else if (['update_parent_relationship', 'delete_parent_relationship'].includes(req.request_type)) {
+                    const current = req.current_value || {};
+                    const proposed = req.proposed_value || {};
+                    const relationType = current.relationship_type || current.relation_type || 'parent:biological:parent';
+                    const previousKind = current.relationship_kind || String(relationType).split(':')[1] || 'biological';
+                    const previousRole = current.relationship_role || String(relationType).split(':')[2] || 'parent';
+                    before = `${previousKind} · ${previousRole}`;
+                    after = req.request_type === 'delete_parent_relationship'
+                        ? 'Remove this relationship link'
+                        : `${proposed.relationship_kind || previousKind} · ${proposed.relationship_role || previousRole}${proposed.relationship_label ? ` · ${proposed.relationship_label}` : ''}`;
+                    description = req.request_type === 'delete_parent_relationship'
+                        ? 'Requested to remove a parent link. Both person profiles will remain.'
+                        : 'Requested to change a parent relationship type or role.';
+                    requestName = involvedNames.join(' ↔ ') || requestName;
+                    if (involvedNames.length) description += ` (${involvedNames.join(' ↔ ')})`;
+                } else if (['add_parent', 'add_child', 'add_family_member'].includes(req.request_type)) {
+                    const person = req.proposed_value || {};
+                    before = 'Not yet added';
+                    after = `${person.first_name || ''} ${person.last_name || ''}`.trim() || requestLabels[req.request_type];
+                    description = `${requestLabels[req.request_type]}${person.relationship_to_child || person.relationship_to_parent ? ` · ${person.relationship_to_child || person.relationship_to_parent}` : ''}`;
+                    if (involvedNames.length) description += ` · Related to ${involvedNames.join(' ↔ ')}`;
+                    requestName = after;
                 }
 
                 return {
                     id: req.id,
-                    name: req.branch?.name || 'Branch',
-                    type: 'Edit Request',
+                    name: requestName,
+                    type: requestLabels[req.request_type] || 'Edit Request',
                     badgeColor: 'purple',
                     requestedBy: `${req.user?.first_name || ''} ${req.user?.last_name || ''}`.trim() || req.user?.email,
                     date: new Date(req.created_at).toLocaleDateString(),

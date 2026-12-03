@@ -605,6 +605,10 @@ const FamilyTree = () => {
         });
         const result = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(result.error || 'Could not update relationship.');
+        if (result.request_pending) {
+            showAlert(result.message || 'Relationship update sent for approval.', 'success', 'Request sent');
+            return;
+        }
         await fetchTreeData();
     };
 
@@ -618,6 +622,10 @@ const FamilyTree = () => {
         });
         const result = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(result.error || 'Could not remove relationship.');
+        if (result.request_pending) {
+            showAlert(result.message || 'Relationship removal sent for approval.', 'success', 'Request sent');
+            return;
+        }
         await fetchTreeData();
     };
 

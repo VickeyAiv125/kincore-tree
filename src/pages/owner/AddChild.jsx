@@ -66,6 +66,7 @@ const AddChild = () => {
     });
 
     const [loading, setLoading] = useState(false);
+    const [notice, setNotice] = useState('');
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
@@ -105,7 +106,13 @@ const AddChild = () => {
                 })
             });
 
-            if (!res.ok) throw new Error('Failed to add child');
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.error || result.message || 'Failed to add child');
+
+            if (result.request_pending) {
+                setNotice(result.message || 'Your request was sent to a family admin for approval.');
+                return;
+            }
 
             if (isAppView) {
                 navigateAfterTreeFormSave(navigate, spaceId, token);
@@ -131,6 +138,12 @@ const AddChild = () => {
                     <X size={24} />
                 </button>
             </header>
+
+            {notice && (
+                <div role="status" className="mb-6 rounded-2xl border border-green-200 bg-green-50 px-5 py-4 text-sm font-bold text-green-800 dark:border-green-900/50 dark:bg-green-950/30 dark:text-green-300">
+                    {notice}
+                </div>
+            )}
 
             <FormSection title="Basic Information">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">

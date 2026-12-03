@@ -276,7 +276,14 @@ const CouncilApprovals = () => {
                 const data = await resTree.json();
                 loadedTree = (data || []).map(item => {
                     const formatActionType = (t) => {
-                        const types = { 'add_parent': 'Add Parent', 'add_child': 'Add Child', 'add_family_member': 'Add Member', 'edit_member': 'Edit Details' };
+                        const types = {
+                            'add_parent': 'Add Parent',
+                            'add_child': 'Add Child',
+                            'add_family_member': 'Add Member',
+                            'edit_member': 'Edit Details',
+                            'update_parent_relationship': 'Change Parent Relationship',
+                            'delete_parent_relationship': 'Remove Parent Relationship'
+                        };
                         return types[t] || t.replace('_', ' ');
                     };
                     return {

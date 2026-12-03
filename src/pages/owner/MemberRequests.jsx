@@ -59,7 +59,9 @@ const MemberRequests = () => {
             'add_parent': 'Add Parent',
             'add_child': 'Add Child',
             'add_family_member': 'Add Member',
-            'edit_member': 'Edit Details'
+            'edit_member': 'Edit Details',
+            'update_parent_relationship': 'Change Parent Relationship',
+            'delete_parent_relationship': 'Remove Parent Relationship'
         };
         return types[type] || type.replace('_', ' ');
     };
@@ -88,7 +90,13 @@ const MemberRequests = () => {
                 </div>
             ) : (
                 <div className="grid gap-4">
-                    {requests.map(req => (
+                    {requests.map(req => {
+                            const proposedName = `${req.proposed_value?.first_name || ''} ${req.proposed_value?.last_name || ''}`.trim();
+                            const involvedNames = (req.involved_people || [])
+                                .map(person => person.full_name || `${person.first_name || ''} ${person.last_name || ''}`.trim())
+                                .filter(Boolean);
+                            const heading = proposedName || involvedNames.join(' ↔ ') || formatActionType(req.request_type);
+                            return (
                         <div key={req.id} className="bg-white dark:bg-brand-darkCard p-6 rounded-3xl border border-gray-100 dark:border-brand-darkBorder flex items-center justify-between">
                             <div>
                                 <div className="flex items-center space-x-3 mb-2">
@@ -99,9 +107,7 @@ const MemberRequests = () => {
                                         <Clock size={12} className="mr-1" /> {new Date(req.created_at).toLocaleDateString()}
                                     </span>
                                 </div>
-                                <h3 className="text-lg font-black text-gray-900 dark:text-brand-darkText">
-                                    {req.proposed_value?.first_name} {req.proposed_value?.last_name}
-                                </h3>
+                                <h3 className="text-lg font-black text-gray-900 dark:text-brand-darkText">{heading}</h3>
                                 <p className="text-sm font-bold text-gray-500 mt-1">
                                     Requested by: <span className="text-gray-900 dark:text-gray-300">{req.user?.first_name} {req.user?.last_name}</span>
                                 </p>
@@ -123,7 +129,8 @@ const MemberRequests = () => {
                                 </button>
                             </div>
                         </div>
-                    ))}
+                            );
+                    })}
                 </div>
             )}
         </div>
