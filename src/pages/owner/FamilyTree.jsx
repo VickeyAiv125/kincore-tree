@@ -20,8 +20,7 @@ import {
 } from '../../components/tree/AppTreeNodes';
 import {
     Plus, Minus, Baby, Shield, Lock, UserCheck, MapPin, FileText,
-    // Palette, // tree background picker — commented out, restore with TREE_BACKGROUNDS
-    Skull, Calendar, RefreshCw, Undo2, Save, Info, UserPlus, Search, GitMerge, Heart, ChevronUp,
+    Palette, Skull, Calendar, RefreshCw, Undo2, Save, Info, UserPlus, Search, GitMerge, Heart, ChevronUp,
     CheckCircle2, AlertTriangle, UserRoundPlus, X
 } from 'lucide-react';
 
@@ -187,7 +186,6 @@ const buildTree = (persons, relationships) => {
 };
 
 /* Ordinal helper: 1 → "1ST", 2 → "2ND" etc. */
-/* Tree background picker — not in use. Restore with the palette button below.
 const TREE_BACKGROUNDS = [
     { id: 'cream', label: 'Cream', color: '#F7F5F2' },
     { id: 'white', label: 'White', color: '#FFFFFF' },
@@ -196,7 +194,17 @@ const TREE_BACKGROUNDS = [
     { id: 'night', label: 'Night', color: '#12141C' },
     { id: 'ink', label: 'Ink', color: '#1B2430' },
 ];
-*/
+
+const getTreeContrastColors = (hexColor) => {
+    const channels = String(hexColor || '').replace('#', '').match(/.{2}/g)?.map((channel) => parseInt(channel, 16) / 255) || [1, 1, 1];
+    const luminance = channels.slice(0, 3).reduce((sum, channel, index) => {
+        const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return sum + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+    return luminance < 0.42
+        ? { line: 'rgba(255,255,255,0.72)', label: '#F3F4F6' }
+        : { line: 'rgba(74,64,56,0.78)', label: '#4A4038' };
+};
 
 const ordinal = (n) => {
     const s = ['TH', 'ST', 'ND', 'RD'];
@@ -399,9 +407,8 @@ const FamilyTree = () => {
     const [treeStructure, setTreeStructure] = useState({ generations: [], childrenOf: {}, lineageChildrenOf: {}, parentsOf: {}, spouseOf: {}, personMap: new Map() });
     const [selectedMember, setSelectedMember] = useState(null);
     const [loading, setLoading] = useState(true);
-    // Tree background picker — not in use. Light/dark theme is enough for now.
-    // const [treeBgId, setTreeBgId] = useState(() => localStorage.getItem('kincore_tree_bg') || '');
-    // const [bgPickerOpen, setBgPickerOpen] = useState(false);
+    const [treeBgId, setTreeBgId] = useState(() => localStorage.getItem('kincore_tree_bg') || '');
+    const [bgPickerOpen, setBgPickerOpen] = useState(false);
     const [memberSearchOpen, setMemberSearchOpen] = useState(false);
     const [memberSearchQuery, setMemberSearchQuery] = useState('');
     const [memberDirectoryQuery, setMemberDirectoryQuery] = useState(null);
@@ -763,14 +770,15 @@ const FamilyTree = () => {
     /* ── App view flag ── */
     const isAppView = new URLSearchParams(window.location.search).get('view') === 'app' || window.location.pathname.includes('/webview/');
     const { theme } = useTheme();
-    // const selectedTreeBg = TREE_BACKGROUNDS.find((bg) => bg.id === treeBgId);
-    const canvasColor = theme === 'dark' ? '#12141C' : (isAppView ? '#F7F5F2' : '#F9FAFB');
+    const selectedTreeBg = TREE_BACKGROUNDS.find((bg) => bg.id === treeBgId);
+    const canvasColor = selectedTreeBg?.color || (theme === 'dark' ? '#12141C' : (isAppView ? '#F7F5F2' : '#F9FAFB'));
+    const connectorColors = getTreeContrastColors(canvasColor);
 
-    // const chooseTreeBackground = (id) => {
-    //     setTreeBgId(id);
-    //     localStorage.setItem('kincore_tree_bg', id);
-    //     setBgPickerOpen(false);
-    // };
+    const chooseTreeBackground = (id) => {
+        setTreeBgId(id);
+        localStorage.setItem('kincore_tree_bg', id);
+        setBgPickerOpen(false);
+    };
 
     const totalMembers = new Set(persons.map((person) => String(person.id))).size;
     const totalGenerations = treeStructure.generations.length;
@@ -1349,7 +1357,6 @@ const FamilyTree = () => {
                         ? 'left-4 bottom-7 gap-2.5'
                         : 'top-4 right-[368px] space-y-1'
                 }`}>
-                    {/* Tree background picker — commented out. Light/dark theme only for now.
                     <div className="relative">
                         <button
                             type="button"
@@ -1364,13 +1371,14 @@ const FamilyTree = () => {
                             <Palette size={isAppView ? 18 : 16} strokeWidth={2.2} />
                         </button>
                         {bgPickerOpen && (
-                            <div className={`absolute ${isAppView ? 'left-14 bottom-0' : 'right-12 top-0'} z-40 flex gap-2 p-2 rounded-2xl bg-white dark:bg-brand-darkCard border border-[#EEEAE4] dark:border-brand-darkBorder shadow-xl`}>
+                            <div role="group" aria-label="Tree background" className={`absolute ${isAppView ? 'left-14 bottom-0' : 'right-12 top-0'} z-40 flex gap-2 p-2 rounded-2xl bg-white dark:bg-brand-darkCard border border-[#EEEAE4] dark:border-brand-darkBorder shadow-xl`}>
                                 {TREE_BACKGROUNDS.map((bg) => (
                                     <button
                                         key={bg.id}
                                         type="button"
                                         title={bg.label}
                                         aria-label={bg.label}
+                                        aria-pressed={treeBgId === bg.id}
                                         onClick={() => chooseTreeBackground(bg.id)}
                                         className={`w-7 h-7 rounded-full border-2 ${treeBgId === bg.id ? 'border-[#FF6A2B]' : 'border-white/80'}`}
                                         style={{ backgroundColor: bg.color }}
@@ -1379,7 +1387,6 @@ const FamilyTree = () => {
                             </div>
                         )}
                     </div>
-                    */}
                     {treeViewMode !== 'birthdays' && treeViewMode !== 'overview' && (isAppView ? (
                         <>
                             <button
@@ -1489,7 +1496,7 @@ const FamilyTree = () => {
                                                 y1={line.y1}
                                                 x2={line.x2}
                                                 y2={line.y2}
-                                                stroke={isAppView ? (theme === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(160,160,170,0.85)') : 'rgba(251,146,60,0.6)'}
+                                                stroke={selectedTreeBg ? connectorColors.line : (isAppView ? (theme === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(160,160,170,0.85)') : 'rgba(251,146,60,0.6)')}
                                                 strokeWidth={isAppView ? '1.75' : '2.5'}
                                                 strokeLinecap="round"
                                                 strokeDasharray={line.dash || undefined}
@@ -1501,7 +1508,7 @@ const FamilyTree = () => {
                                                     textAnchor="middle"
                                                     fontSize="10"
                                                     fontWeight="700"
-                                                    fill={theme === 'dark' ? '#E5E5E5' : '#6F6A78'}
+                                                    fill={selectedTreeBg ? connectorColors.label : (theme === 'dark' ? '#E5E5E5' : '#6F6A78')}
                                                 >
                                                     {line.label}
                                                 </text>
