@@ -70,9 +70,11 @@ const buildTree = (persons, relationships) => {
     const personMap = new Map(persons.map(p => [p.id, p]));
     const childrenOf = {};   // parentId → [childId]
     const parentsOf = {};    // childId  → [parentId]
+    const lineageChildrenOf = {}; // Guardian/godparent links do not define ancestry.
     const spouseOf = {};     // personId → [spouseId]
 
     const parentLinkLabels = {};
+    const parentLinkKinds = {};
     const linkLabel = formatParentRelationship;
 
     (relationships || []).forEach(rel => {
@@ -80,10 +82,18 @@ const buildTree = (persons, relationships) => {
         if (type === 'parent' || type.startsWith('parent:')) {
             if (!childrenOf[rel.person_id]) childrenOf[rel.person_id] = [];
             childrenOf[rel.person_id].push(rel.related_person_id);
-            if (!parentsOf[rel.related_person_id]) parentsOf[rel.related_person_id] = [];
-            parentsOf[rel.related_person_id].push(rel.person_id);
+            const kind = rel.relationship_kind || type.split(':')[1] || 'biological';
+            if (!['guardian', 'godparent'].includes(kind)) {
+                if (!parentsOf[rel.related_person_id]) parentsOf[rel.related_person_id] = [];
+                parentsOf[rel.related_person_id].push(rel.person_id);
+                if (!lineageChildrenOf[rel.person_id]) lineageChildrenOf[rel.person_id] = [];
+                lineageChildrenOf[rel.person_id].push(rel.related_person_id);
+            }
             const label = linkLabel(type);
-            if (label) parentLinkLabels[`${rel.person_id}:${rel.related_person_id}`] = label;
+            const key = `${rel.person_id}:${rel.related_person_id}`;
+            parentLinkKinds[key] = kind;
+            const customLabel = rel.relationship_label;
+            if (label || customLabel) parentLinkLabels[key] = customLabel || label;
         } else if (type === 'spouse') {
             if (!spouseOf[rel.person_id]) spouseOf[rel.person_id] = [];
             spouseOf[rel.person_id].push(rel.related_person_id);
@@ -171,7 +181,7 @@ const buildTree = (persons, relationships) => {
         else generations[0] = [...generations[0], ...orphans];
     }
 
-    return { generations, childrenOf, parentsOf, spouseOf, personMap, parentLinkLabels };
+    return { generations, childrenOf, lineageChildrenOf, parentsOf, spouseOf, personMap, parentLinkLabels, parentLinkKinds };
 };
 
 /* Ordinal helper: 1 → "1ST", 2 → "2ND" etc. */
@@ -327,7 +337,7 @@ const FamilyTree = () => {
     const [familyName, setFamilyName] = useState('');
     const [activeFamilySpaceId, setActiveFamilySpaceId] = useState('');
     const [addModal, setAddModal] = useState(null);
-    const [treeStructure, setTreeStructure] = useState({ generations: [], childrenOf: {}, parentsOf: {}, spouseOf: {}, personMap: new Map() });
+    const [treeStructure, setTreeStructure] = useState({ generations: [], childrenOf: {}, lineageChildrenOf: {}, parentsOf: {}, spouseOf: {}, personMap: new Map() });
     const [selectedMember, setSelectedMember] = useState(null);
     const [loading, setLoading] = useState(true);
     // Tree background picker — not in use. Light/dark theme is enough for now.
@@ -443,6 +453,7 @@ const FamilyTree = () => {
     }); // full | lineage | birthdays
     const [treeToolbarPanel, setTreeToolbarPanel] = useState(null); // menu | filter
     const [treeMemberFilter, setTreeMemberFilter] = useState('all'); // all | living | deceased
+    const [relationshipFilter, setRelationshipFilter] = useState('all');
     const currentUserId = useMemo(() => getLoggedInUserId(), []);
 
     useEffect(() => {
@@ -512,6 +523,31 @@ const FamilyTree = () => {
             setLoading(false);
         }
     }, []);
+
+    const changeParentRelationship = async (relation, changes) => {
+        const familySpaceId = activeFamilySpaceId || getTreeWebviewContext().spaceId || '';
+        const res = await fetch(`${API}/clantree/relationship/${encodeURIComponent(relation.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+            body: JSON.stringify({ family_space_id: familySpaceId, relationship_source: relation.relationship_source || 'person_relations', ...changes }),
+        });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.error || 'Could not update relationship.');
+        await fetchTreeData();
+    };
+
+    const removeParentRelationship = async (relation) => {
+        if (!window.confirm('Remove this relationship link? Both people and their profile data will remain in the family.')) return;
+        const familySpaceId = activeFamilySpaceId || getTreeWebviewContext().spaceId || '';
+        const res = await fetch(`${API}/clantree/relationship/${encodeURIComponent(relation.id)}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+            body: JSON.stringify({ family_space_id: familySpaceId, relationship_source: relation.relationship_source || 'person_relations' }),
+        });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.error || 'Could not remove relationship.');
+        await fetchTreeData();
+    };
 
     useEffect(() => {
         fetchTreeData();
@@ -588,13 +624,19 @@ const FamilyTree = () => {
                     const el = nodeRefs.current[cid];
                     if (!el) return null;
                     const r = el.getBoundingClientRect();
-                    const labels = parentIds
-                        .map((pid) => treeStructure.parentLinkLabels?.[`${pid}:${cid}`])
-                        .filter(Boolean);
+                    const allowedLinks = parentIds.filter((pid) => {
+                        const kind = treeStructure.parentLinkKinds?.[`${pid}:${cid}`] || 'biological';
+                        if (relationshipFilter === 'step-foster') return ['step-parent', 'foster'].includes(kind);
+                        if (relationshipFilter === 'guardian') return ['guardian', 'godparent'].includes(kind);
+                        return relationshipFilter === 'all' || kind === relationshipFilter;
+                    });
+                    if (!allowedLinks.length) return null;
+                    const labels = allowedLinks.map((pid) => treeStructure.parentLinkLabels?.[`${pid}:${cid}`]).filter(Boolean);
                     return {
                         cx: ((r.left + r.right) / 2 - wRect.left) / z,
                         top: (r.top - wRect.top) / z,
-                        label: labels.join(' · ')
+                        label: labels.join(' · '),
+                        kind: allowedLinks.map((pid) => treeStructure.parentLinkKinds?.[`${pid}:${cid}`]).find(Boolean) || 'biological',
                     };
                 }).filter(Boolean);
 
@@ -621,13 +663,14 @@ const FamilyTree = () => {
                     if (minX !== maxX) lines.push({ x1: minX, y1: midY, x2: maxX, y2: midY });
 
                     rowChildren.forEach((child) => {
-                        lines.push({ x1: child.cx, y1: midY, x2: child.cx, y2: child.top, label: child.label });
+                        const dash = child.kind === 'adoptive' ? '8 5' : ['step-parent', 'foster'].includes(child.kind) ? '5 4' : ['guardian', 'godparent'].includes(child.kind) ? '2 5' : null;
+                        lines.push({ x1: child.cx, y1: midY, x2: child.cx, y2: child.top, label: child.label, dash });
                     });
                 });
             });
         });
         setSvgLines(lines);
-    }, [treeStructure]);
+    }, [treeStructure, relationshipFilter]);
 
     /* ── App view flag ── */
     const isAppView = new URLSearchParams(window.location.search).get('view') === 'app' || window.location.pathname.includes('/webview/');
@@ -664,7 +707,7 @@ const FamilyTree = () => {
                     });
                 };
                 const walkDown = (id) => {
-                    (treeStructure.childrenOf[id] || []).forEach((cid) => {
+                    (treeStructure.lineageChildrenOf[id] || []).forEach((cid) => {
                         if (!keep.has(cid)) {
                             keep.add(cid);
                             walkDown(cid);
@@ -694,7 +737,7 @@ const FamilyTree = () => {
     useEffect(() => {
         const id = setTimeout(computeLines, 200);
         return () => clearTimeout(id);
-    }, [computeLines, zoom, position, treeViewMode, visibleGenerations]);
+    }, [computeLines, zoom, position, treeViewMode, visibleGenerations, relationshipFilter]);
 
     useEffect(() => {
         if (!pendingFocusMemberId) return;
@@ -1003,6 +1046,19 @@ const FamilyTree = () => {
                                                     {label}
                                                 </button>
                                             ))}
+                                            <div className="basis-full border-t border-[#E6E1DB] dark:border-brand-darkBorder my-1" />
+                                            <label className="basis-full text-xs font-bold text-[#6F6A78] dark:text-brand-darkMuted">Relationship links</label>
+                                            {[
+                                                ['all', 'All relationships'],
+                                                ['biological', 'Biological'],
+                                                ['adoptive', 'Adoptive'],
+                                                ['step-foster', 'Step / Foster'],
+                                                ['guardian', 'Guardian / Godparent'],
+                                            ].map(([filter, label]) => (
+                                                <button key={filter} type="button" onClick={() => { setRelationshipFilter(filter); setTreeToolbarPanel(null); }} aria-pressed={relationshipFilter === filter} className={`rounded-full border px-3 py-2 text-sm ${relationshipFilter === filter ? 'border-[#FF6A2B] bg-[#FFF1EA] text-[#FF6A2B] font-bold' : 'border-[#E6E1DB] dark:border-brand-darkBorder text-[#2A2734] dark:text-brand-darkText'}`}>
+                                                    {label}
+                                                </button>
+                                            ))}
                                         </div>
                                     )}
                                 </div>
@@ -1150,6 +1206,7 @@ const FamilyTree = () => {
                                                 stroke={isAppView ? (theme === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(160,160,170,0.85)') : 'rgba(251,146,60,0.6)'}
                                                 strokeWidth={isAppView ? '1.75' : '2.5'}
                                                 strokeLinecap="round"
+                                                strokeDasharray={line.dash || undefined}
                                             />
                                             {line.label && (
                                                 <text
@@ -1290,6 +1347,8 @@ const FamilyTree = () => {
                 step={addModal?.step || 'menu'}
                 addType={addModal?.addType}
                 familySpaceId={activeFamilySpaceId || getTreeWebviewContext().spaceId || ''}
+                persons={persons}
+                relationships={relationships}
                 onClose={() => setAddModal(null)}
                 onSelectType={(type) => setAddModal((prev) => ({ ...prev, step: 'form', addType: type }))}
                 onBack={() => setAddModal((prev) => ({ ...prev, step: 'menu', addType: null }))}
@@ -1431,6 +1490,38 @@ const FamilyTree = () => {
                                                     <div className="p-4 bg-gray-50 dark:bg-brand-darkBg rounded-2xl border border-gray-100 dark:border-brand-darkBorder">
                                                         <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-2">Children ({children.length})</span>
                                                         {children.map(p => <p key={p.id} className="text-[11px] font-bold text-gray-700 dark:text-gray-300">{getPersonName(p)}</p>)}
+                                                    </div>
+                                                )}
+                                                {relationships.some((rel) => String(rel.relationship_type || rel.relation_type || '').toLowerCase().startsWith('parent') && (rel.person_id === selectedMember.id || rel.related_person_id === selectedMember.id)) && (
+                                                    <div className="p-4 bg-gray-50 dark:bg-brand-darkBg rounded-2xl border border-gray-100 dark:border-brand-darkBorder space-y-3">
+                                                        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest block">Manage parent relationships</span>
+                                                        {relationships.filter((rel) => String(rel.relationship_type || rel.relation_type || '').toLowerCase().startsWith('parent') && (rel.person_id === selectedMember.id || rel.related_person_id === selectedMember.id)).map((rel) => {
+                                                            const relationType = String(rel.relationship_type || rel.relation_type || '').toLowerCase();
+                                                            const kind = rel.relationship_kind || relationType.split(':')[1] || 'biological';
+                                                            const role = rel.relationship_role || relationType.split(':')[2] || 'parent';
+                                                            const otherId = rel.person_id === selectedMember.id ? rel.related_person_id : rel.person_id;
+                                                            const otherPerson = treeStructure.personMap.get(otherId);
+                                                            return (
+                                                                <div key={rel.id} className="flex items-center gap-2">
+                                                                    <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-300 flex-1 min-w-0 truncate">{getPersonName(otherPerson || {})}</span>
+                                                                    <select
+                                                                        aria-label={`Relationship type for ${getPersonName(otherPerson || {})}`}
+                                                                        value={kind}
+                                                                        onChange={async (event) => {
+                                                                            try { await changeParentRelationship(rel, { relationship_kind: event.target.value, relationship_role: role, relationship_label: rel.relationship_label || null }); }
+                                                                            catch (err) { showAlert(err.message, 'error', 'Error'); }
+                                                                        }}
+                                                                        className="max-w-[132px] rounded-lg border border-gray-200 dark:border-brand-darkBorder bg-white dark:bg-brand-darkCard px-2 py-1 text-[10px] text-gray-700 dark:text-brand-darkText"
+                                                                    >
+                                                                        {['biological', 'adoptive', 'step-parent', 'foster', 'godparent', 'guardian', 'other', 'unknown'].map((option) => <option key={option} value={option}>{option}</option>)}
+                                                                    </select>
+                                                                    <button type="button" onClick={async () => {
+                                                                        try { await removeParentRelationship(rel); }
+                                                                        catch (err) { showAlert(err.message, 'error', 'Error'); }
+                                                                    }} className="text-[10px] font-bold text-red-500 hover:text-red-700">Remove link</button>
+                                                                </div>
+                                                            );
+                                                        })}
                                                     </div>
                                                 )}
                                             </>

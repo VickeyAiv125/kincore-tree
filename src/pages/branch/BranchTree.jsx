@@ -32,15 +32,20 @@ const buildTree = (persons, relationships) => {
     const personMap = new Map(persons.map(p => [p.id, p]));
     const childrenOf = {};   // parentId → [childId]
     const parentsOf = {};    // childId  → [parentId]
+    const relationshipKinds = {};
     const spouseOf = {};     // personId → [spouseId]
 
     (relationships || []).forEach(rel => {
-        const type = rel.relationship_type || rel.relation_type;
-        if (type === 'parent') {
+        const type = String(rel.relationship_type || rel.relation_type || '').toLowerCase();
+        if (type === 'parent' || type.startsWith('parent:')) {
             if (!childrenOf[rel.person_id]) childrenOf[rel.person_id] = [];
             childrenOf[rel.person_id].push(rel.related_person_id);
-            if (!parentsOf[rel.related_person_id]) parentsOf[rel.related_person_id] = [];
-            parentsOf[rel.related_person_id].push(rel.person_id);
+            const kind = rel.relationship_kind || type.split(':')[1] || 'biological';
+            relationshipKinds[`${rel.person_id}:${rel.related_person_id}`] = kind;
+            if (!['guardian', 'godparent'].includes(kind)) {
+                if (!parentsOf[rel.related_person_id]) parentsOf[rel.related_person_id] = [];
+                parentsOf[rel.related_person_id].push(rel.person_id);
+            }
         } else if (type === 'spouse') {
             if (!spouseOf[rel.person_id]) spouseOf[rel.person_id] = [];
             spouseOf[rel.person_id].push(rel.related_person_id);
@@ -119,7 +124,7 @@ const buildTree = (persons, relationships) => {
         if (gen.length > 0) generations.push(gen);
     }
 
-    return { generations, childrenOf, parentsOf, spouseOf, personMap };
+    return { generations, childrenOf, parentsOf, spouseOf, personMap, relationshipKinds };
 };
 
 /* ─────────────────────────────────────────────
@@ -271,7 +276,8 @@ const BranchTree = ({ branchId, familySpaceId }) => {
                     const r = el.getBoundingClientRect();
                     return {
                         cx: ((r.left + r.right) / 2 - wRect.left) / z,
-                        top: (r.top - wRect.top) / z
+                        top: (r.top - wRect.top) / z,
+                        kind: treeStructure.relationshipKinds?.[`${person.id}:${cid}`] || 'biological'
                     };
                 }).filter(Boolean);
 
@@ -294,7 +300,8 @@ const BranchTree = ({ branchId, familySpaceId }) => {
 
                 // Vertical lines from the bridge down to each child
                 childCenters.forEach(c => {
-                    lines.push({ x1: c.cx, y1: midY, x2: c.cx, y2: c.top });
+                    const dash = c.kind === 'adoptive' ? '8 5' : ['step-parent', 'foster'].includes(c.kind) ? '5 4' : ['guardian', 'godparent'].includes(c.kind) ? '2 5' : null;
+                    lines.push({ x1: c.cx, y1: midY, x2: c.cx, y2: c.top, dash });
                 });
             });
         });
@@ -391,6 +398,7 @@ const BranchTree = ({ branchId, familySpaceId }) => {
                                         stroke="rgba(251,146,60,0.6)" 
                                         strokeWidth="2.5"
                                         strokeLinecap="round"
+                                        strokeDasharray={line.dash || undefined}
                                     />
                                 );
                             })}

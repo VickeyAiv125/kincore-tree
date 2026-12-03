@@ -50,6 +50,8 @@ const PARENT_RELATIONSHIP_OPTIONS = [
     { value: 'step-parent', label: treeText('relationship.stepParent', { fallback: 'Step-parent' }) },
     { value: 'foster', label: 'Foster' },
     { value: 'guardian', label: 'Guardian' },
+    { value: 'godparent', label: 'Godparent' },
+    { value: 'other', label: 'Other' },
     { value: 'unknown', label: 'Unknown' },
 ];
 
@@ -65,8 +67,14 @@ const emptyForm = (addType) => ({
     gender: ADD_CONFIG[addType]?.defaultGender || 'Other',
     parent_role: 'father',
     relationship_to_child: 'biological',
-    is_alive: true,
+    relationship_label: '',
+    child_relationship: 'biological',
+    existing_person_id: '',
+    link_existing: false,
+    life_status: 'living',
     date_of_birth: '',
+    date_of_birth_precision: 'exact',
+    date_of_birth_approximate: false,
     place_of_birth: '',
     anniversary_date: '',
     current_location: '',
@@ -126,13 +134,6 @@ const parseDob = (raw) => {
 const getPersonDob = (person) =>
     parseDob(person?.birth_date || person?.date_of_birth || person?.dob || '');
 
-const toIsoDate = (date) => {
-    const y = date.getUTCFullYear();
-    const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(date.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-};
-
 const todayIsoDate = () => {
     const now = new Date();
     const y = now.getFullYear();
@@ -145,30 +146,21 @@ const todayIsoDate = () => {
  * Parent must be born before the target (child/self).
  * Child must be born after the target (parent/self).
  */
-const validateRelationDob = (addType, formDobRaw, targetPerson) => {
+const validateRelationDob = (addType, formDobRaw, targetPerson, relationship = 'biological', approximate = false, precision = 'exact') => {
     if (addType !== 'parent' && addType !== 'child') return null;
-
     const formDob = parseDob(formDobRaw);
     const targetDob = getPersonDob(targetPerson);
     const name = getPersonName(targetPerson);
-    const today = new Date();
-    const endOfToday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 23, 59, 59);
-
-    if (!targetDob) {
-        return addType === 'parent'
-            ? `${name} has no date of birth. Add it before adding a parent. A parent must be born before ${name}.`
-            : `${name} has no date of birth. Add it before adding a child. A child must be born after ${name}.`;
-    }
-    if (addType === 'parent') {
-        if (!formDob) return 'Parent date of birth is required.';
-        if (formDob.getTime() > endOfToday) return 'Date of birth cannot be in the future.';
+    if (!formDob || !targetDob || approximate || precision === 'year' || precision === 'approximate') return null;
+    const biological = relationship === 'biological';
+    if (addType === 'parent' && biological) {
         if (formDob.getTime() >= targetDob.getTime()) {
             return `Parent date of birth must be earlier than ${name}'s date of birth.`;
         }
+        const ageGap = (targetDob.getTime() - formDob.getTime()) / (365.2425 * 86400000);
+        if (ageGap < 12) return 'warning: The biological parent is less than 12 years older. Confirm this exceptional date or relationship before saving.';
     }
-    if (addType === 'child') {
-        if (!formDob) return 'Child date of birth is required.';
-        if (formDob.getTime() > endOfToday) return 'Date of birth cannot be in the future.';
+    if (addType === 'child' && biological) {
         if (formDob.getTime() <= targetDob.getTime()) {
             return `Child date of birth must be later than ${name}'s date of birth.`;
         }
@@ -177,13 +169,9 @@ const validateRelationDob = (addType, formDobRaw, targetPerson) => {
 };
 
 /** Shown as soon as the form is open, including before a date is typed. */
-const relationDobBlock = (addType, formDobRaw, targetPerson) => {
+const relationDobBlock = (addType, formDobRaw, targetPerson, relationship, approximate, precision) => {
     if (addType !== 'parent' && addType !== 'child') return '';
-    if (!getPersonDob(targetPerson)) {
-        return validateRelationDob(addType, formDobRaw, targetPerson) || '';
-    }
-    if (!formDobRaw) return '';
-    return validateRelationDob(addType, formDobRaw, targetPerson) || '';
+    return validateRelationDob(addType, formDobRaw, targetPerson, relationship, approximate, precision) || '';
 };
 
 const uploadPersonPhoto = async (file, familySpaceId) => {
@@ -335,7 +323,10 @@ const buildSubmitBody = (addType, form, familySpaceId, personId, avatarUrl) => {
         first_name: form.first_name.trim(),
         last_name: form.last_name.trim(),
         gender: form.gender,
-        is_alive: form.is_alive,
+        is_alive: form.life_status !== 'deceased',
+        life_status: form.life_status,
+        date_of_birth_precision: form.date_of_birth_precision,
+        date_of_birth_approximate: form.date_of_birth_approximate,
     };
 
     appendIfPresent(body, 'email', form.email.trim());
@@ -346,15 +337,23 @@ const buildSubmitBody = (addType, form, familySpaceId, personId, avatarUrl) => {
         body.gender = role.gender;
         body.parent_role = role.value;
         body.relationship_to_child = form.relationship_to_child || 'biological';
+        body.relationship_label = form.relationship_label?.trim() || null;
+        body.relationship_verification_status = 'user_reported';
         appendIfPresent(body, 'date_of_birth', form.date_of_birth);
+        body.date_of_birth_approximate = form.date_of_birth_approximate;
+        body.date_of_birth_precision = form.date_of_birth_precision;
         appendIfPresent(body, 'place_of_birth', form.place_of_birth);
-        appendIfPresent(body, 'anniversary_date', form.anniversary_date);
         appendIfPresent(body, 'current_location', form.current_location);
         return body;
     }
 
     if (addType === 'child') {
+        body.relationship_to_parent = form.child_relationship || 'biological';
+        body.relationship_label = form.relationship_label?.trim() || null;
+        body.relationship_verification_status = 'user_reported';
         appendIfPresent(body, 'date_of_birth', form.date_of_birth);
+        body.date_of_birth_approximate = form.date_of_birth_approximate;
+        body.date_of_birth_precision = form.date_of_birth_precision;
         appendIfPresent(body, 'place_of_birth', form.place_of_birth);
         appendIfPresent(body, 'anniversary_date', form.anniversary_date);
         appendIfPresent(body, 'current_location', form.current_location);
@@ -382,6 +381,8 @@ const TreeNodeAddModal = ({
     step,
     addType,
     familySpaceId,
+    persons = [],
+    relationships = [],
     onClose,
     onSelectType,
     onBack,
@@ -418,15 +419,8 @@ const TreeNodeAddModal = ({
 
     if (!open || !person) return null;
 
-    const dobBlock = relationDobBlock(addType, form.date_of_birth, person);
-    const targetDob = getPersonDob(person);
-    const parentDobMax = targetDob ? toIsoDate(new Date(targetDob.getTime() - 86400000)) : undefined;
-    const parentDobMaxEffective = (() => {
-        const today = todayIsoDate();
-        if (!parentDobMax) return today;
-        return parentDobMax < today ? parentDobMax : today;
-    })();
-    const childDobMin = targetDob ? toIsoDate(new Date(targetDob.getTime() + 86400000)) : undefined;
+    const relationKind = addType === 'parent' ? form.relationship_to_child : form.child_relationship;
+    const dobBlock = form.link_existing ? '' : relationDobBlock(addType, form.date_of_birth, person, relationKind, form.date_of_birth_approximate, form.date_of_birth_precision);
 
     const personName = getPersonName(person);
     const config = addType ? ADD_CONFIG[addType] : null;
@@ -459,8 +453,12 @@ const TreeNodeAddModal = ({
             setError('Family space or target person is missing.');
             return;
         }
-        if (!form.first_name?.trim() || !form.last_name?.trim()) {
+        if (!form.link_existing && (!form.first_name?.trim() || !form.last_name?.trim())) {
             setError('First name and last name are required.');
+            return;
+        }
+        if (form.link_existing && !form.existing_person_id) {
+            setError('Select an existing family member.');
             return;
         }
 
@@ -470,10 +468,25 @@ const TreeNodeAddModal = ({
             return;
         }
 
-        const dobError = validateRelationDob(addType, form.date_of_birth, person);
-        if (dobError) {
+        const selectedExisting = form.link_existing ? persons.find((candidate) => candidate.id === form.existing_person_id) : null;
+        const validationDob = selectedExisting?.date_of_birth || selectedExisting?.birth_date || form.date_of_birth;
+        const validationApproximate = selectedExisting
+            ? selectedExisting.date_of_birth_approximate || ['year', 'approximate', 'unknown'].includes(selectedExisting.date_of_birth_precision)
+            : form.date_of_birth_approximate;
+        const validationPrecision = selectedExisting?.date_of_birth_precision || form.date_of_birth_precision;
+        const dobError = validateRelationDob(addType, validationDob, person, relationKind, validationApproximate, validationPrecision);
+        if (dobError && !dobError.startsWith('warning:')) {
             setError(dobError);
             return;
+        }
+        if (dobError?.startsWith('warning:') && !window.confirm(`${dobError.slice(8).trim()}\n\nContinue?`)) return;
+        if (addType === 'parent' && (form.relationship_to_child || 'biological') === 'biological') {
+            const biologicalParents = relationships.filter((rel) => {
+                const relation = String(rel.relationship_type || rel.relation_type || '').toLowerCase();
+                const kind = rel.relationship_kind || relation.split(':')[1] || 'biological';
+                return rel.related_person_id === person.id && relation.startsWith('parent') && kind === 'biological';
+            });
+            if (biologicalParents.length >= 2 && !window.confirm('This person already has two reported biological parents. Add another biological-parent link anyway?')) return;
         }
 
         setLoading(true);
@@ -488,6 +501,7 @@ const TreeNodeAddModal = ({
 
             setLoadingLabel('Saving…');
             const body = buildSubmitBody(addType, form, familySpaceId, person.id, avatarUrl);
+            if (form.link_existing) body.existing_person_id = form.existing_person_id;
 
             const res = await fetch(`${API}${config.endpoint}`, {
                 method: 'POST',
@@ -594,6 +608,19 @@ const TreeNodeAddModal = ({
 
                     {step === 'form' && config && (
                         <form id="tree-add-form" onSubmit={handleSubmit} className="space-y-4">
+                            {(addType === 'parent' || addType === 'child') && (
+                                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-brand-darkText">
+                                    <input type="checkbox" checked={form.link_existing} onChange={(e) => setForm((prev) => ({ ...prev, link_existing: e.target.checked, existing_person_id: '' }))} />
+                                    Link an existing family member
+                                </label>
+                            )}
+                            {form.link_existing && (
+                                <SelectField label="Choose family member" name="existing_person_id" value={form.existing_person_id} onChange={handleChange} options={[
+                                    { value: '', label: 'Select a person' },
+                                    ...persons.filter((candidate) => candidate.id !== person.id).map((candidate) => ({ value: candidate.id, label: getPersonName(candidate) })),
+                                ]} />
+                            )}
+                            {!form.link_existing && <>
                             <PhotoPicker
                                 preview={avatarPreview}
                                 fileName={avatarFileName}
@@ -614,6 +641,7 @@ const TreeNodeAddModal = ({
                                 onChange={handleChange}
                                 placeholder="email@example.com"
                             />
+                            </>}
 
                             {addType === 'parent' ? (
                                 <>
@@ -632,38 +660,45 @@ const TreeNodeAddModal = ({
                                         options={PARENT_RELATIONSHIP_OPTIONS}
                                     />
                                 </>
-                            ) : (
+                            ) : !form.link_existing ? (
                                 <GenderPicker
                                     value={form.gender}
                                     onChange={(gender) => setForm((p) => ({ ...p, gender }))}
                                 />
-                            )}
+                            ) : null}
 
-                            <ToggleField
-                                label="Person is alive"
-                                description="Uncheck if deceased"
-                                name="is_alive"
-                                checked={form.is_alive}
-                                onChange={handleChange}
-                            />
+                            {!form.link_existing && <SelectField label="Life status" name="life_status" value={form.life_status} onChange={handleChange} options={[
+                                { value: 'living', label: 'Living' },
+                                { value: 'deceased', label: 'Deceased' },
+                                { value: 'unknown', label: 'Unknown' },
+                            ]} />}
 
                             {addType === 'parent' && (
                                 <>
-                                    <div className="grid grid-cols-2 gap-3">
+                                    {!form.link_existing && <><div className="grid grid-cols-2 gap-3">
                                         <Field
-                                            label="Date of birth *"
+                                            label="Date of birth (optional / approximate)"
                                             name="date_of_birth"
                                             type="date"
                                             value={form.date_of_birth}
                                             onChange={handleChange}
-                                            required
-                                            max={parentDobMaxEffective}
-                                            disabled={!targetDob}
+                                            max={todayIsoDate()}
                                         />
-                                        <Field label="Anniversary date" name="anniversary_date" type="date" value={form.anniversary_date} onChange={handleChange} />
                                     </div>
-                                    <Field label="Place of birth" name="place_of_birth" value={form.place_of_birth} onChange={handleChange} placeholder="City, country" />
-                                    <Field label="Current location" name="current_location" value={form.current_location} onChange={handleChange} placeholder="Current address" />
+                                    <SelectField label="Date precision" name="date_of_birth_precision" value={form.date_of_birth_precision} onChange={handleChange} options={[
+                                        { value: 'exact', label: 'Exact date' }, { value: 'year', label: 'Year only' }, { value: 'approximate', label: 'Approximate' }, { value: 'unknown', label: 'Unknown' },
+                                    ]} />
+                                    <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" name="date_of_birth_approximate" checked={form.date_of_birth_approximate} onChange={handleChange} /> Date is approximate</label>
+                                    <details className="rounded-xl border border-gray-100 dark:border-brand-darkBorder p-3">
+                                        <summary className="cursor-pointer text-sm font-bold">Optional additional details</summary>
+                                        <div className="mt-3 space-y-3">
+                                            <Field label="Place of birth" name="place_of_birth" value={form.place_of_birth} onChange={handleChange} placeholder="City, country" />
+                                            <Field label="Current location" name="current_location" value={form.current_location} onChange={handleChange} placeholder="Current address" />
+                                        </div>
+                                    </details>
+                                    {dobBlock && <p className="text-xs text-amber-600">{dobBlock.replace(/^warning:\s*/i, '')}</p>}
+                                    </>}
+                                    {(form.relationship_to_child === 'other') && <Field label="Relationship label" name="relationship_label" value={form.relationship_label || ''} onChange={handleChange} placeholder="Describe relationship" />}
                                 </>
                             )}
 
@@ -681,27 +716,34 @@ const TreeNodeAddModal = ({
 
                             {addType === 'child' && (
                                 <>
+                                    {!form.link_existing && <>
                                     <Field
-                                        label="Date of birth *"
+                                        label="Date of birth (optional / approximate)"
                                         name="date_of_birth"
                                         type="date"
                                         value={form.date_of_birth}
                                         onChange={handleChange}
-                                        required
                                         max={todayIsoDate()}
-                                        min={childDobMin}
-                                        disabled={!targetDob}
                                     />
+                                    <SelectField label="Date precision" name="date_of_birth_precision" value={form.date_of_birth_precision} onChange={handleChange} options={[
+                                        { value: 'exact', label: 'Exact date' }, { value: 'year', label: 'Year only' }, { value: 'approximate', label: 'Approximate' }, { value: 'unknown', label: 'Unknown' },
+                                    ]} />
+                                    <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" name="date_of_birth_approximate" checked={form.date_of_birth_approximate} onChange={handleChange} /> Date is approximate</label>
                                     <div className="grid grid-cols-2 gap-3">
                                         <Field label="Place of birth" name="place_of_birth" value={form.place_of_birth} onChange={handleChange} placeholder="City, country" />
                                         <Field label="Anniversary date" name="anniversary_date" type="date" value={form.anniversary_date} onChange={handleChange} />
                                     </div>
+                                    </>}
+                                    <SelectField label="Relationship to this parent" name="child_relationship" value={form.child_relationship || 'biological'} onChange={handleChange} options={PARENT_RELATIONSHIP_OPTIONS} />
+                                    {(form.child_relationship === 'other') && <Field label="Relationship label" name="relationship_label" value={form.relationship_label || ''} onChange={handleChange} placeholder="Describe relationship" />}
+                                    {!form.link_existing && <>
                                     <Field label="Current location" name="current_location" value={form.current_location} onChange={handleChange} placeholder="Current address" />
                                     <Field label="School / college" name="school_college" value={form.school_college} onChange={handleChange} placeholder="School or college name" />
                                     <div className="grid grid-cols-2 gap-3">
                                         <Field label="Qualification" name="qualification" value={form.qualification} onChange={handleChange} placeholder="Highest qualification" />
                                         <Field label="Study location" name="study_location" value={form.study_location} onChange={handleChange} placeholder="Study location" />
                                     </div>
+                                    </>}
                                 </>
                             )}
 
