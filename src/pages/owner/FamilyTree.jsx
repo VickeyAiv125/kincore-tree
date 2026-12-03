@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getTreeWebviewContext } from '../../utils/treeWebviewNav';
-import { formatParentRelationship, treeText } from '../../utils/treeLocale';
+import { formatParentRelationship, getTreeLanguage, treeText } from '../../utils/treeLocale';
+import { getUpcomingBirthdays } from '../../utils/upcomingBirthdays';
 import { useTheme } from '../../context/ThemeContext';
 import TreeNodeAddModal from '../../components/tree/TreeNodeAddModal';
 import AppTreeMemberDirectory from '../../components/tree/AppTreeMemberDirectory';
@@ -200,6 +201,63 @@ const ordinal = (n) => {
     const s = ['TH', 'ST', 'ND', 'RD'];
     const v = n % 100;
     return n + (s[(v - 20) % 10] || s[v] || s[0]) + ' GENERATION';
+};
+
+const UpcomingBirthdaysPanel = ({ birthdays, onSelect }) => {
+    const locale = getTreeLanguage() === 'zh' ? 'zh-CN' : 'en';
+
+    return (
+        <section className="w-full max-w-2xl px-4 py-6 sm:px-6">
+            <div className="mb-5 flex items-end justify-between gap-3">
+                <div>
+                    <h2 className="text-xl font-extrabold text-[#1F1D2B] dark:text-brand-darkText">{treeText('tree.upcomingBirthdays')}</h2>
+                    <p className="mt-1 text-sm text-[#6F6A78] dark:text-brand-darkMuted">{treeText('tree.birthdayHorizon')}</p>
+                </div>
+                <span className="rounded-full bg-[#FFF1EA] px-3 py-1 text-xs font-bold text-[#FF6A2B] dark:bg-brand-orange/10">
+                    {birthdays.length}
+                </span>
+            </div>
+
+            {birthdays.length ? (
+                <div className="space-y-3">
+                    {birthdays.map(({ person, date, daysUntil }) => {
+                        const when = daysUntil === 0
+                            ? treeText('tree.birthdayToday')
+                            : daysUntil === 1
+                                ? treeText('tree.birthdayTomorrow')
+                                : treeText('tree.birthdayInDays', { days: daysUntil });
+                        const dateLabel = new Intl.DateTimeFormat(locale, {
+                            weekday: 'short',
+                            month: 'long',
+                            day: 'numeric',
+                        }).format(date);
+
+                        return (
+                            <button
+                                key={person.id}
+                                type="button"
+                                onClick={() => onSelect?.(person)}
+                                className="flex w-full items-center gap-3 rounded-2xl border border-[#E6E1DB] bg-white p-3 text-left shadow-sm transition-colors hover:border-[#FFB08E] dark:border-brand-darkBorder dark:bg-brand-darkCard"
+                            >
+                                <img src={getAvatar(person)} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-bold text-[#1F1D2B] dark:text-brand-darkText">{getPersonName(person)}</span>
+                                    <span className="mt-0.5 block text-xs text-[#6F6A78] dark:text-brand-darkMuted">{dateLabel}</span>
+                                </span>
+                                <span className="shrink-0 rounded-full bg-[#FFF1EA] px-2.5 py-1 text-xs font-bold text-[#FF6A2B] dark:bg-brand-orange/10">
+                                    {when}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            ) : (
+                <div className="rounded-2xl border border-dashed border-[#E6E1DB] px-5 py-12 text-center text-sm text-[#6F6A78] dark:border-brand-darkBorder dark:text-brand-darkMuted">
+                    {treeText('tree.noUpcomingBirthdays')}
+                </div>
+            )}
+        </section>
+    );
 };
 
 /* ─────────────────────────────────────────────
@@ -566,6 +624,10 @@ const FamilyTree = () => {
 
     /* ── Compute SVG connector lines after render ── */
     const computeLines = useCallback(() => {
+        if (treeViewMode === 'birthdays') {
+            setSvgLines([]);
+            return;
+        }
         if (!wrapperRef.current || treeStructure.generations.length === 0) return;
         const wrapper = wrapperRef.current;
         const wRect = wrapper.getBoundingClientRect();
@@ -670,7 +732,7 @@ const FamilyTree = () => {
             });
         });
         setSvgLines(lines);
-    }, [treeStructure, relationshipFilter]);
+    }, [treeStructure, relationshipFilter, treeViewMode]);
 
     /* ── App view flag ── */
     const isAppView = new URLSearchParams(window.location.search).get('view') === 'app' || window.location.pathname.includes('/webview/');
@@ -686,15 +748,15 @@ const FamilyTree = () => {
 
     const totalMembers = persons.length;
     const totalGenerations = treeStructure.generations.length;
+    const upcomingBirthdays = useMemo(
+        () => treeMemberFilter === 'deceased' ? [] : getUpcomingBirthdays(persons),
+        [persons, treeMemberFilter]
+    );
 
     const visibleGenerations = useMemo(() => {
         const gens = treeStructure.generations || [];
         let viewGenerations = gens;
-        if (treeViewMode === 'birthdays') {
-            viewGenerations = gens
-                .map((gen) => gen.filter((p) => p.birth_date || p.date_of_birth))
-                .filter((gen) => gen.length > 0);
-        } else if (treeViewMode === 'lineage' && currentUserId) {
+        if (treeViewMode === 'lineage' && currentUserId) {
             const youPerson = persons.find((p) => isYou(p, currentUserId)) || selectedMember;
             if (youPerson?.id) {
                 const keep = new Set([youPerson.id]);
@@ -1119,7 +1181,7 @@ const FamilyTree = () => {
                         )}
                     </div>
                     */}
-                    {isAppView ? (
+                    {treeViewMode !== 'birthdays' && (isAppView ? (
                         <>
                             <button
                                 onClick={() => handleZoom(0.1)}
@@ -1149,7 +1211,7 @@ const FamilyTree = () => {
                                 <RefreshCw size={16} strokeWidth={3} />
                             </button>
                         </div>
-                    )}
+                    ))}
                 </div>
 
                 {/* App Add Person FAB */}
@@ -1172,13 +1234,16 @@ const FamilyTree = () => {
 
                 {/* Pan / Zoom Canvas */}
                 <div
-                    className={`w-full h-full flex items-center justify-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-                    onMouseDown={handleMouseDown}
-                    onMouseMove={handleMouseMove}
-                    onMouseUp={handleMouseUp}
-                    onMouseLeave={handleMouseUp}
-                    onWheel={handleWheel}
+                    className={`w-full h-full flex items-center justify-center ${treeViewMode !== 'birthdays' && isDragging ? 'cursor-grabbing' : treeViewMode !== 'birthdays' ? 'cursor-grab' : ''}`}
+                    onMouseDown={treeViewMode === 'birthdays' ? undefined : handleMouseDown}
+                    onMouseMove={treeViewMode === 'birthdays' ? undefined : handleMouseMove}
+                    onMouseUp={treeViewMode === 'birthdays' ? undefined : handleMouseUp}
+                    onMouseLeave={treeViewMode === 'birthdays' ? undefined : handleMouseUp}
+                    onWheel={treeViewMode === 'birthdays' ? undefined : handleWheel}
                 >
+                    {treeViewMode === 'birthdays' ? (
+                        <UpcomingBirthdaysPanel birthdays={upcomingBirthdays} onSelect={handleNodeClick} />
+                    ) : (
                     <div
                         ref={wrapperRef}
                         className="relative"
@@ -1323,6 +1388,7 @@ const FamilyTree = () => {
                                 </div>
                             )}
                         </div>                    </div>
+                    )}
                 </div>
             </div>
 
