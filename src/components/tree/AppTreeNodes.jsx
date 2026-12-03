@@ -56,6 +56,16 @@ export const normalizeGender = (person) => {
     return null;
 };
 
+const normalizeProfileGender = (value) => {
+    const raw = String(value || '').trim();
+    const normalized = raw.toLowerCase();
+    if (['m', 'male', 'man', 'boy'].includes(normalized)) return 'Male';
+    if (['f', 'female', 'woman', 'girl'].includes(normalized)) return 'Female';
+    if (['other', 'others'].includes(normalized)) return 'Other';
+    if (['unknown', 'not set', 'unset', 'null'].includes(normalized)) return '';
+    return raw;
+};
+
 /** Returns { text, accent } for life/age caption under avatar. */
 export const formatLifeMeta = (person) => {
     const dob = person?.birth_date || person?.date_of_birth;
@@ -472,7 +482,7 @@ export const AppMemberProfileSheet = ({
         setDraft({
             name: member.name || getPersonName(member),
             dob: toDateInput(member.dob || member.birth_date || member.date_of_birth),
-            gender: member.gender || '',
+            gender: normalizeProfileGender(member.gender),
             pob: pob === 'Unknown' ? '' : pob,
             occupation: member.occupation && member.occupation !== 'Family Member'
                 ? member.occupation
@@ -487,6 +497,7 @@ export const AppMemberProfileSheet = ({
     if (!member) return null;
 
     const name = member.name || getPersonName(member);
+    const profileGender = normalizeProfileGender(member.gender);
     const avatar = member.avatar || getAvatar(member);
     const dob = member.dob || member.birth_date || member.date_of_birth || '—';
     const pob = member.pob || member.place_of_birth || '—';
@@ -569,7 +580,7 @@ export const AppMemberProfileSheet = ({
                     />
                     <div className="min-w-0">
                         <p className="text-[13px] font-semibold text-[#6F6A78]">
-                            {member.gender || 'Family member'}
+                            {profileGender || 'Not set'}
                         </p>
                         <p className="text-[12px] font-medium text-[#9A96A3] mt-0.5 truncate">
                             {member.branch || 'Family tree'}
@@ -624,6 +635,9 @@ export const AppMemberProfileSheet = ({
                                 <option value="Male">Male</option>
                                 <option value="Female">Female</option>
                                 <option value="Other">Other</option>
+                                {draft.gender && !['Male', 'Female', 'Other'].includes(draft.gender) && (
+                                    <option value={draft.gender}>{draft.gender}</option>
+                                )}
                             </select>
                         </label>
                         <label className="block">
