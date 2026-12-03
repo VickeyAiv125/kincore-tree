@@ -531,8 +531,8 @@ const FamilyTree = () => {
     const zoomRef = useRef(zoom);
     useEffect(() => { zoomRef.current = zoom; }, [zoom]);
 
-    const fetchTreeData = useCallback(async () => {
-        setLoading(true);
+    const fetchTreeData = useCallback(async ({ showLoading = true } = {}) => {
+        if (showLoading) setLoading(true);
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             const urlParams = new URLSearchParams(window.location.search);
@@ -585,7 +585,7 @@ const FamilyTree = () => {
         } catch (err) {
             console.error('Failed to fetch tree:', err);
         } finally {
-            setLoading(false);
+            if (showLoading) setLoading(false);
         }
     }, []);
 
@@ -936,10 +936,8 @@ const FamilyTree = () => {
 
     const handleAddClick = (person) => openAddModal(person);
 
-    const handleAddSuccess = (message, savedPerson = null) => {
-        if (savedPerson?.id && Array.isArray(savedPerson.parent_ids)) {
-            const parentIds = savedPerson.parent_ids;
-            const relationshipKind = savedPerson.relationship_kind;
+    const handleAddSuccess = (message, savedPerson = null, addedRelationships = []) => {
+        if (savedPerson?.id) {
             const personRecord = { ...savedPerson };
             delete personRecord.parent_ids;
             delete personRecord.relationship_kind;
@@ -951,32 +949,24 @@ const FamilyTree = () => {
                     ? previous.map((person) => person.id === personRecord.id ? { ...person, ...personRecord } : person)
                     : [...previous, personRecord];
             });
-            const kind = relationshipKind || 'biological';
-            setRelationships((previous) => parentIds.reduce((next, parentId) => {
-                const alreadyLinked = next.some((relation) => {
-                    const type = String(relation.relationship_type || relation.relation_type || '').toLowerCase();
-                    const existingKind = relation.relationship_kind || (type.startsWith('parent:') ? type.split(':')[1] : 'biological');
-                    return String(relation.person_id || relation.person_id_1) === String(parentId)
-                        && String(relation.related_person_id || relation.person_id_2) === String(personRecord.id)
-                        && (type === 'parent' || type.startsWith('parent:'))
-                        && existingKind === kind;
+            setRelationships((previous) => addedRelationships.reduce((next, incoming) => {
+                const incomingType = String(incoming.relationship_type || incoming.relation_type || '').toLowerCase();
+                const incomingKind = incoming.relationship_kind || (incomingType.startsWith('parent:') ? incomingType.split(':')[1] : 'biological');
+                const alreadyLinked = next.some((candidate) => {
+                    const candidateType = String(candidate.relationship_type || candidate.relation_type || '').toLowerCase();
+                    const candidateKind = candidate.relationship_kind || (candidateType.startsWith('parent:') ? candidateType.split(':')[1] : 'biological');
+                    const sameEndpoints = String(candidate.person_id || candidate.person_id_1) === String(incoming.person_id || incoming.person_id_1)
+                        && String(candidate.related_person_id || candidate.person_id_2) === String(incoming.related_person_id || incoming.person_id_2);
+                    return sameEndpoints && candidateKind === incomingKind && candidateType === incomingType;
                 });
-                if (!alreadyLinked) next.push({
-                    id: `local-${parentId}-${personRecord.id}-${kind}`,
-                    person_id: parentId,
-                    related_person_id: personRecord.id,
-                    relationship_type: `parent:${kind}:parent`,
-                    relation_type: `parent:${kind}:parent`,
-                    relationship_kind: kind,
-                    relationship_role: 'parent',
-                    relationship_source: 'person_relations',
-                });
+                if (!alreadyLinked) next.push(incoming);
                 return next;
             }, [...previous]));
         }
         setAddModal(null);
         showAlert(message || 'Saved successfully.', 'success', 'Success');
-        fetchTreeData();
+        // Keep the just-saved node visible while refreshing server truth quietly.
+        if (savedPerson?.id) fetchTreeData({ showLoading: false });
     };
 
     /* ── Actions (sidebar / legacy) ── */

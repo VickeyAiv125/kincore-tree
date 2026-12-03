@@ -537,7 +537,62 @@ const TreeNodeAddModal = ({
             if (!res.ok) {
                 throw new Error(data.error || data.message || 'Failed to save');
             }
-            onSuccess?.('Member added successfully.', data);
+            const linkedPerson = form.link_existing ? selectedExisting : null;
+            const savedPerson = data.id ? {
+                ...(linkedPerson || {}),
+                ...data,
+                id: data.id,
+                family_space_id: data.family_space_id || familySpaceId,
+                clan_tree_id: data.clan_tree_id || linkedPerson?.clan_tree_id || person.clan_tree_id || selectedSecondParent?.clan_tree_id || null,
+                first_name: data.first_name || linkedPerson?.first_name || form.first_name.trim(),
+                last_name: data.last_name || linkedPerson?.last_name || form.last_name.trim(),
+                full_name: data.full_name || linkedPerson?.full_name || `${form.first_name} ${form.last_name}`.trim(),
+                gender: data.gender || linkedPerson?.gender || form.gender,
+                date_of_birth: data.date_of_birth ?? linkedPerson?.date_of_birth ?? (form.date_of_birth || null),
+                date_of_birth_precision: data.date_of_birth_precision || linkedPerson?.date_of_birth_precision || form.date_of_birth_precision,
+                date_of_birth_approximate: data.date_of_birth_approximate ?? linkedPerson?.date_of_birth_approximate ?? form.date_of_birth_approximate,
+                is_alive: data.is_alive ?? linkedPerson?.is_alive ?? form.life_status !== 'deceased',
+                life_status: data.life_status || linkedPerson?.life_status || form.life_status,
+                place_of_birth: data.place_of_birth || linkedPerson?.place_of_birth || form.place_of_birth,
+                occupation: data.occupation || linkedPerson?.occupation || form.occupation,
+                bio_notes: data.bio_notes || linkedPerson?.bio_notes || form.bio_notes,
+                avatar_url: data.avatar_url || linkedPerson?.avatar_url || avatarUrl || '',
+            } : null;
+
+            const makeParentLink = (parentId, childId, kind, role = 'parent') => ({
+                id: `local-${parentId}-${childId}-${kind}-${role}`,
+                person_id: parentId,
+                related_person_id: childId,
+                relationship_type: `parent:${kind}:${role}`,
+                relation_type: `parent:${kind}:${role}`,
+                relationship_kind: kind,
+                relationship_role: role,
+                relationship_label: form.relationship_label?.trim() || null,
+                verification_status: 'user_reported',
+                clan_tree_id: person.clan_tree_id || selectedSecondParent?.clan_tree_id || null,
+                relationship_source: 'person_relations',
+            });
+
+            let addedRelationships = [];
+            if (savedPerson && addType === 'parent') {
+                addedRelationships = [makeParentLink(savedPerson.id, person.id, form.relationship_to_child || 'biological', form.parent_role || 'parent')];
+            } else if (savedPerson && addType === 'child') {
+                const parentIds = data.parent_ids || [person.id, form.second_parent_id].filter(Boolean);
+                addedRelationships = parentIds.map((parentId) => makeParentLink(parentId, savedPerson.id, form.child_relationship || 'biological'));
+            } else if (savedPerson && (addType === 'spouse' || addType === 'member')) {
+                const relationshipType = ADD_CONFIG[addType].relationship_type;
+                addedRelationships = [{
+                    id: `local-${savedPerson.id}-${person.id}-${relationshipType}`,
+                    person_id: savedPerson.id,
+                    related_person_id: person.id,
+                    relationship_type: relationshipType,
+                    relation_type: relationshipType,
+                    clan_tree_id: person.clan_tree_id || null,
+                    relationship_source: 'person_relations',
+                }];
+            }
+
+            onSuccess?.('Member added successfully.', savedPerson, addedRelationships);
         } catch (err) {
             setError(err.message || 'Failed to save');
         } finally {
