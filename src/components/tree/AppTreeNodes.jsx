@@ -259,8 +259,8 @@ export const AppTreeTabs = ({ value, onChange, onFilterClick, filterActive = fal
         { id: 'full', label: treeText('tree.fullView') },
     ];
     return (
-        <div className="flex items-center gap-2 min-w-0 px-1 pb-0.5">
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex w-full max-w-full min-w-0 items-center gap-1.5 overflow-hidden px-1 pb-0.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain no-scrollbar">
                 {tabs.map((tab) => {
                     const active = value === tab.id;
                     return (
@@ -268,7 +268,7 @@ export const AppTreeTabs = ({ value, onChange, onFilterClick, filterActive = fal
                             key={tab.id}
                             type="button"
                             onClick={() => onChange?.(tab.id)}
-                            className={`shrink-0 px-[18px] py-[9px] rounded-full text-[13px] font-semibold transition-colors ${
+                            className={`shrink-0 whitespace-nowrap px-3 py-2 sm:px-[18px] sm:py-[9px] rounded-full text-xs sm:text-[13px] font-semibold transition-colors ${
                                 active
                                     ? 'bg-[#FF6A2B] text-white shadow-[0_6px_16px_rgba(255,106,43,0.35)]'
                                     : 'bg-white dark:bg-brand-darkCard text-[#6F6A78] dark:text-brand-darkMuted border border-[#E6E1DB] dark:border-brand-darkBorder'
@@ -282,7 +282,7 @@ export const AppTreeTabs = ({ value, onChange, onFilterClick, filterActive = fal
             <button
                 type="button"
                 onClick={onFilterClick}
-                className={`shrink-0 w-9 h-9 rounded-full border flex items-center justify-center ${filterActive ? 'bg-[#FFF1EA] border-[#FF6A2B] text-[#FF6A2B]' : 'bg-white dark:bg-brand-darkCard border-[#E6E1DB] dark:border-brand-darkBorder text-[#6F6A78] dark:text-brand-darkMuted'}`}
+                className={`flex-none w-10 h-10 rounded-full border flex items-center justify-center ${filterActive ? 'bg-[#FFF1EA] border-[#FF6A2B] text-[#FF6A2B]' : 'bg-white dark:bg-brand-darkCard border-[#E6E1DB] dark:border-brand-darkBorder text-[#6F6A78] dark:text-brand-darkMuted'}`}
                 aria-label={treeText('tree.filters')}
                 aria-pressed={filterActive}
             >

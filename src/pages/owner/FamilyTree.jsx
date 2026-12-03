@@ -1190,7 +1190,7 @@ const FamilyTree = () => {
                         className="fixed top-0 left-0 right-0 z-30 px-3 pt-3 pb-2 pointer-events-none"
                         style={{ background: `linear-gradient(to bottom, ${canvasColor}, ${canvasColor}f5, transparent)` }}
                     >
-                        <div className="pointer-events-auto max-w-lg mx-auto space-y-3">
+                        <div className="pointer-events-auto w-full max-w-lg min-w-0 mx-auto space-y-3">
                             <AppTreeHeader
                                 familyName={familyName || 'Family Tree'}
                                 generations={totalGenerations}
@@ -1513,7 +1513,9 @@ const FamilyTree = () => {
                         )}
 
                         {/* Tree Generations — each generation = ONE horizontal non-wrapping row */}
-                        <div className={`flex flex-col items-center ${isAppView ? 'space-y-[88px] pb-44 pt-52' : 'space-y-40 pb-32 pt-20'} relative z-10 min-w-max`}>
+                        <div className={`flex flex-col items-center ${isAppView
+                            ? `space-y-[88px] pb-44 ${treeViewMode === 'focus' ? 'pt-[260px] sm:pt-52' : 'pt-[220px] sm:pt-52'}`
+                            : 'space-y-40 pb-32 pt-20'} relative z-10 min-w-max`}>
                             {(isAppView ? visibleGenerations : treeStructure.generations).length > 0 ? (
                                 (isAppView ? visibleGenerations : treeStructure.generations).map((gen, genIdx, allGens) => {
                                     if (isAppView) {
