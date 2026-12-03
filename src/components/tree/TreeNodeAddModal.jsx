@@ -70,6 +70,7 @@ const emptyForm = (addType) => ({
     relationship_label: '',
     child_relationship: 'biological',
     existing_person_id: '',
+    second_parent_id: '',
     link_existing: false,
     life_status: 'living',
     date_of_birth: '',
@@ -348,6 +349,7 @@ const buildSubmitBody = (addType, form, familySpaceId, personId, avatarUrl) => {
     }
 
     if (addType === 'child') {
+        appendIfPresent(body, 'second_parent_id', form.second_parent_id);
         body.relationship_to_parent = form.child_relationship || 'biological';
         body.relationship_label = form.relationship_label?.trim() || null;
         body.relationship_verification_status = 'user_reported';
@@ -378,6 +380,7 @@ const buildSubmitBody = (addType, form, familySpaceId, personId, avatarUrl) => {
 const TreeNodeAddModal = ({
     open,
     person,
+    secondParent = null,
     step,
     addType,
     familySpaceId,
@@ -407,11 +410,11 @@ const TreeNodeAddModal = ({
 
     useEffect(() => {
         if (open && addType && step === 'form') {
-            setForm(emptyForm(addType));
+            setForm({ ...emptyForm(addType), second_parent_id: addType === 'child' ? (secondParent?.id || '') : '' });
             resetPhoto();
             setError('');
         }
-    }, [open, addType, step]);
+    }, [open, addType, step, secondParent?.id]);
 
     useEffect(() => () => {
         if (avatarPreview) URL.revokeObjectURL(avatarPreview);
@@ -423,6 +426,9 @@ const TreeNodeAddModal = ({
     const dobBlock = form.link_existing ? '' : relationDobBlock(addType, form.date_of_birth, person, relationKind, form.date_of_birth_approximate, form.date_of_birth_precision);
 
     const personName = getPersonName(person);
+    const selectedSecondParent = persons.find((candidate) => String(candidate.id) === String(form.second_parent_id));
+    const secondParentName = selectedSecondParent ? getPersonName(selectedSecondParent) : '';
+    const headingPeople = secondParentName ? `${personName} + ${secondParentName}` : personName;
     const config = addType ? ADD_CONFIG[addType] : null;
 
     const handleChange = (e) => {
@@ -430,6 +436,7 @@ const TreeNodeAddModal = ({
         setForm((prev) => ({
             ...prev,
             [name]: type === 'checkbox' ? checked : value,
+            ...(name === 'existing_person_id' && String(value) === String(prev.second_parent_id) ? { second_parent_id: '' } : {}),
         }));
     };
 
@@ -452,6 +459,16 @@ const TreeNodeAddModal = ({
         if (!familySpaceId || !person?.id) {
             setError('Family space or target person is missing.');
             return;
+        }
+        if (addType === 'child' && form.second_parent_id) {
+            if (String(form.second_parent_id) === String(person.id)) {
+                setError('Choose a different person as the second parent.');
+                return;
+            }
+            if (form.link_existing && String(form.second_parent_id) === String(form.existing_person_id)) {
+                setError('The child cannot also be selected as a parent.');
+                return;
+            }
         }
         if (!form.link_existing && (!form.first_name?.trim() || !form.last_name?.trim())) {
             setError('First name and last name are required.');
@@ -520,7 +537,7 @@ const TreeNodeAddModal = ({
             if (!res.ok) {
                 throw new Error(data.error || data.message || 'Failed to save');
             }
-            onSuccess?.('Member added successfully.');
+            onSuccess?.('Member added successfully.', data);
         } catch (err) {
             setError(err.message || 'Failed to save');
         } finally {
@@ -552,7 +569,7 @@ const TreeNodeAddModal = ({
                         <h3 className="text-lg font-extrabold text-gray-900 dark:text-brand-darkText">
                             {step === 'menu' ? 'Add to tree' : config?.title}
                         </h3>
-                        <p className="text-xs text-gray-400 mt-0.5">For {personName}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">For {headingPeople}</p>
                     </div>
                     <button type="button" onClick={onClose} className="p-2 rounded-xl text-gray-400 hover:text-brand-orange">
                         <X size={22} />
@@ -613,6 +630,20 @@ const TreeNodeAddModal = ({
                                     <input type="checkbox" checked={form.link_existing} onChange={(e) => setForm((prev) => ({ ...prev, link_existing: e.target.checked, existing_person_id: '' }))} />
                                     Link an existing family member
                                 </label>
+                            )}
+                            {addType === 'child' && persons.length > 1 && (
+                                <SelectField
+                                    label="Second parent (optional)"
+                                    name="second_parent_id"
+                                    value={form.second_parent_id || ''}
+                                    onChange={handleChange}
+                                    options={[
+                                        { value: '', label: 'No second parent' },
+                                        ...persons
+                                            .filter((candidate) => candidate.id !== person.id && candidate.id !== form.existing_person_id)
+                                            .map((candidate) => ({ value: candidate.id, label: getPersonName(candidate) })),
+                                    ]}
+                                />
                             )}
                             {form.link_existing && (
                                 <SelectField label="Choose family member" name="existing_person_id" value={form.existing_person_id} onChange={handleChange} options={[
@@ -734,7 +765,7 @@ const TreeNodeAddModal = ({
                                         <Field label="Anniversary date" name="anniversary_date" type="date" value={form.anniversary_date} onChange={handleChange} />
                                     </div>
                                     </>}
-                                    <SelectField label="Relationship to this parent" name="child_relationship" value={form.child_relationship || 'biological'} onChange={handleChange} options={PARENT_RELATIONSHIP_OPTIONS} />
+                                    <SelectField label={form.second_parent_id ? 'Relationship to both parents' : 'Relationship to this parent'} name="child_relationship" value={form.child_relationship || 'biological'} onChange={handleChange} options={PARENT_RELATIONSHIP_OPTIONS} />
                                     {(form.child_relationship === 'other') && <Field label="Relationship label" name="relationship_label" value={form.relationship_label || ''} onChange={handleChange} placeholder="Describe relationship" />}
                                     {!form.link_existing && <>
                                     <Field label="Current location" name="current_location" value={form.current_location} onChange={handleChange} placeholder="Current address" />

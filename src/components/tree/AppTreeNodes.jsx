@@ -38,8 +38,10 @@ export const getFirstName = (p) => {
 
 export const getAvatar = (p) => {
     const n = getPersonName(p);
+    // Bracketed labels (for example, a UAT marker) are metadata, not initials.
+    const avatarName = n.replace(/\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim() || 'Family Member';
     return p?.avatar_url
-        || `https://ui-avatars.com/api/?name=${encodeURIComponent(n)}&background=E8B89A&color=5C3A2E&bold=true`;
+        || `https://ui-avatars.com/api/?name=${encodeURIComponent(avatarName)}&background=E8B89A&color=5C3A2E&bold=true`;
 };
 
 export const isYou = (person, userId) => {

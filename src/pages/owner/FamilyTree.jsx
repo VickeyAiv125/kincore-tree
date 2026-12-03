@@ -41,7 +41,8 @@ const getPersonName = (p) =>
 
 const getAvatar = (p) => {
     const n = getPersonName(p);
-    return p?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(n)}&background=random&color=fff&bold=true`;
+    const avatarName = n.replace(/\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim() || 'Family Member';
+    return p?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(avatarName)}&background=random&color=fff&bold=true`;
 };
 
 const getStatus = (p) => ({
@@ -771,7 +772,7 @@ const FamilyTree = () => {
     //     setBgPickerOpen(false);
     // };
 
-    const totalMembers = persons.length;
+    const totalMembers = new Set(persons.map((person) => String(person.id))).size;
     const totalGenerations = treeStructure.generations.length;
     const branchGroups = useMemo(() => {
         const groups = new Map();
@@ -921,14 +922,58 @@ const FamilyTree = () => {
         setSelectedMember(mapToMember(person));
         setAddModal({
             person,
+            secondParent: null,
             step: addType ? 'form' : 'menu',
             addType: addType || null,
         });
     };
 
+    const openAddChildModal = (person, secondParent = null) => {
+        if (!person?.id) return;
+        setSelectedMember(mapToMember(person));
+        setAddModal({ person, secondParent, step: 'form', addType: 'child' });
+    };
+
     const handleAddClick = (person) => openAddModal(person);
 
-    const handleAddSuccess = (message) => {
+    const handleAddSuccess = (message, savedPerson = null) => {
+        if (savedPerson?.id && Array.isArray(savedPerson.parent_ids)) {
+            const parentIds = savedPerson.parent_ids;
+            const relationshipKind = savedPerson.relationship_kind;
+            const personRecord = { ...savedPerson };
+            delete personRecord.parent_ids;
+            delete personRecord.relationship_kind;
+            delete personRecord.relationship_added;
+            delete personRecord.invite_email_sent;
+            setPersons((previous) => {
+                const existing = previous.find((person) => person.id === personRecord.id);
+                return existing
+                    ? previous.map((person) => person.id === personRecord.id ? { ...person, ...personRecord } : person)
+                    : [...previous, personRecord];
+            });
+            const kind = relationshipKind || 'biological';
+            setRelationships((previous) => parentIds.reduce((next, parentId) => {
+                const alreadyLinked = next.some((relation) => {
+                    const type = String(relation.relationship_type || relation.relation_type || '').toLowerCase();
+                    const existingKind = relation.relationship_kind || (type.startsWith('parent:') ? type.split(':')[1] : 'biological');
+                    return String(relation.person_id || relation.person_id_1) === String(parentId)
+                        && String(relation.related_person_id || relation.person_id_2) === String(personRecord.id)
+                        && (type === 'parent' || type.startsWith('parent:'))
+                        && existingKind === kind;
+                });
+                if (!alreadyLinked) next.push({
+                    id: `local-${parentId}-${personRecord.id}-${kind}`,
+                    person_id: parentId,
+                    related_person_id: personRecord.id,
+                    relationship_type: `parent:${kind}:parent`,
+                    relation_type: `parent:${kind}:parent`,
+                    relationship_kind: kind,
+                    relationship_role: 'parent',
+                    relationship_source: 'person_relations',
+                });
+                return next;
+            }, [...previous]));
+        }
         setAddModal(null);
         showAlert(message || 'Saved successfully.', 'success', 'Success');
         fetchTreeData();
@@ -1463,8 +1508,8 @@ const FamilyTree = () => {
                                     if (isAppView) {
                                         const units = groupGenerationUnits(gen, treeStructure.spouseOf);
                                         const isLastGen = genIdx === allGens.length - 1;
-                                        const addChildParent = selectedMember
-                                            || persons.find((p) => isYou(p, currentUserId))
+                                        const addChildParent = gen.find((person) => person.id === selectedMember?.id)
+                                            || gen.find((person) => isYou(person, currentUserId))
                                             || gen[0];
                                         return (
                                             <div key={genIdx} className="flex items-end gap-10 flex-nowrap">
@@ -1499,7 +1544,12 @@ const FamilyTree = () => {
                                                 })}
                                                 {isLastGen && addChildParent && (
                                                     <AppAddChildNode
-                                                        onClick={() => openAddModal(addChildParent, 'child')}
+                                                        onClick={() => {
+                                                            const parent = persons.find((person) => person.id === addChildParent.id) || addChildParent;
+                                                            const spouseId = (treeStructure.spouseOf[parent.id] || []).find((id) => gen.some((person) => person.id === id));
+                                                            const secondParent = spouseId ? gen.find((person) => person.id === spouseId) : null;
+                                                            openAddChildModal(parent, secondParent);
+                                                        }}
                                                     />
                                                 )}
                                             </div>
@@ -1577,13 +1627,14 @@ const FamilyTree = () => {
             <TreeNodeAddModal
                 open={!!addModal}
                 person={addModal?.person}
+                secondParent={addModal?.secondParent}
                 step={addModal?.step || 'menu'}
                 addType={addModal?.addType}
                 familySpaceId={activeFamilySpaceId || getTreeWebviewContext().spaceId || ''}
                 persons={persons}
                 relationships={relationships}
                 onClose={() => setAddModal(null)}
-                onSelectType={(type) => setAddModal((prev) => ({ ...prev, step: 'form', addType: type }))}
+                onSelectType={(type) => setAddModal((prev) => ({ ...prev, secondParent: type === 'child' ? prev?.secondParent : null, step: 'form', addType: type }))}
                 onBack={() => setAddModal((prev) => ({ ...prev, step: 'menu', addType: null }))}
                 onSuccess={handleAddSuccess}
             />
