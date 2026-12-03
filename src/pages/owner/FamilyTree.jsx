@@ -1035,20 +1035,37 @@ const FamilyTree = () => {
         }).slice(0, 20);
     }, [persons, memberSearchQuery]);
 
-    const removeAppMember = async (member) => {
+    const previewAppMemberRemoval = async (member) => {
         const personId = member?.id;
         const familySpaceId = activeFamilySpaceId || getTreeWebviewContext().spaceId || '';
-        if (!personId || !familySpaceId) throw new Error('Could not remove this person');
+        if (!personId || !familySpaceId) throw new Error('Could not preview this removal');
         if (member?.is_virtual || (member?.is_synthesized && !canManageClaimedPeople)) {
             throw new Error('You do not have permission to remove this profile from the tree.');
         }
-        const res = await fetch(`${API}/clantree/person/${personId}?family_space_id=${encodeURIComponent(familySpaceId)}`, {
+        const res = await fetch(`${API}/clantree/person/${encodeURIComponent(personId)}/removal-preview?family_space_id=${encodeURIComponent(familySpaceId)}`, {
+            headers: { Authorization: `Bearer ${token()}` },
+            cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not preview this removal');
+        return data;
+    };
+
+    const removeAppMember = async (member, preview) => {
+        const personId = member?.id;
+        const familySpaceId = activeFamilySpaceId || getTreeWebviewContext().spaceId || '';
+        if (!personId || !familySpaceId) throw new Error('Could not remove this person');
+        if (!preview?.confirmed_person_ids?.length) throw new Error('Review the removal list before continuing.');
+        if (member?.is_virtual || (member?.is_synthesized && !canManageClaimedPeople)) {
+            throw new Error('You do not have permission to remove this profile from the tree.');
+        }
+        const res = await fetch(`${API}/clantree/person/${encodeURIComponent(personId)}?family_space_id=${encodeURIComponent(familySpaceId)}`, {
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token()}`,
             },
-            body: JSON.stringify({ family_space_id: familySpaceId }),
+            body: JSON.stringify({ family_space_id: familySpaceId, confirmed_person_ids: preview.confirmed_person_ids }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 202) {
@@ -1056,10 +1073,14 @@ const FamilyTree = () => {
             showAlert(data.message || 'Removal sent for approval.', 'success', 'Submitted');
             return;
         }
-        if (!res.ok) throw new Error(data.error || data.message || 'Could not remove this person');
+        if (!res.ok) {
+            const error = new Error(data.error || data.message || 'Could not remove this person');
+            if (data.removal_preview) error.removalPreview = data.removal_preview;
+            throw error;
+        }
         const extraIds = Array.isArray(data.removed_disconnected_ids) ? data.removed_disconnected_ids : [];
-        const gone = new Set([personId, ...extraIds]);
-        setPersons((prev) => prev.filter((p) => !gone.has(p.id)));
+        const gone = new Set([personId, ...extraIds].map(String));
+        setPersons((prev) => prev.filter((p) => !gone.has(String(p.id))));
         setAppProfileMember(null);
         setSelectedMember(null);
         const extra = extraIds.length;
@@ -1654,6 +1675,7 @@ const FamilyTree = () => {
                         )
                     }
                     onRemove={removeAppMember}
+                    onRemovePreview={previewAppMemberRemoval}
                     onAddRelative={(member) => {
                         setAppProfileMember(null);
                         openAddModal(member);

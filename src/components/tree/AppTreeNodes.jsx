@@ -446,12 +446,16 @@ export const AppMemberProfileSheet = ({
     onAddRelative,
     onSave,
     onRemove,
+    onRemovePreview,
     canRemove = false,
     readOnly = false,
 }) => {
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
     const [removing, setRemoving] = useState(false);
+    const [previewLoading, setPreviewLoading] = useState(false);
+    const [removalPreview, setRemovalPreview] = useState(null);
+    const [removalError, setRemovalError] = useState('');
     const [error, setError] = useState('');
     const [draft, setDraft] = useState({
         name: '',
@@ -503,22 +507,30 @@ export const AppMemberProfileSheet = ({
         }
     };
 
-    const removeFromTree = async () => {
-        if (!onRemove || !canRemove) return;
-        const label = name || 'this person';
-        const details = member.is_synthesized
-            ? 'This only hides the automatically listed tree node. Their family membership and account will remain.'
-            : 'Their links will be removed. Relatives who are only connected through them will also be removed.';
-        const ok = window.confirm(
-            `Remove ${label} from the family tree?\n\n${details} This cannot be undone.`
-        );
-        if (!ok) return;
-        setRemoving(true);
-        setError('');
+    const openRemovalReview = async () => {
+        if (!onRemovePreview || !canRemove || previewLoading) return;
+        setPreviewLoading(true);
+        setRemovalError('');
         try {
-            await onRemove(member);
+            const preview = await onRemovePreview(member);
+            setRemovalPreview(preview);
         } catch (err) {
-            setError(err?.message || 'Could not remove this person');
+            setRemovalError(err?.message || 'Could not preview this removal.');
+        } finally {
+            setPreviewLoading(false);
+        }
+    };
+
+    const confirmRemoval = async () => {
+        if (!onRemove || !removalPreview || removing) return;
+        setRemoving(true);
+        setRemovalError('');
+        try {
+            await onRemove(member, removalPreview);
+            setRemovalPreview(null);
+        } catch (err) {
+            if (err?.removalPreview) setRemovalPreview(err.removalPreview);
+            setRemovalError(err?.message || 'Could not remove this person.');
         } finally {
             setRemoving(false);
         }
@@ -663,14 +675,15 @@ export const AppMemberProfileSheet = ({
                 {!readOnly && !editing && canRemove && onRemove ? (
                     <button
                         type="button"
-                        onClick={removeFromTree}
-                        disabled={removing}
+                        onClick={openRemovalReview}
+                        disabled={removing || previewLoading}
                         className="w-full mt-2 h-11 rounded-full bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 font-bold text-[14px] border border-red-200 dark:border-red-500/30 flex items-center justify-center gap-2 disabled:opacity-60"
                     >
                         <Trash2 size={17} />
-                        {removing ? 'Removing…' : 'Remove from tree'}
+                        {previewLoading ? 'Checking impact…' : 'Remove from tree'}
                     </button>
                 ) : null}
+                {removalError ? <p role="alert" className="mt-2 text-[12px] font-semibold text-red-500">{removalError}</p> : null}
                 <button
                     type="button"
                     onClick={onClose}
@@ -679,6 +692,47 @@ export const AppMemberProfileSheet = ({
                     Close
                 </button>
             </div>
+            {removalPreview && (
+                <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="presentation">
+                    <section
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="tree-removal-title"
+                        aria-describedby="tree-removal-description"
+                        className="w-full max-w-md max-h-[85vh] overflow-hidden rounded-3xl bg-white dark:bg-brand-darkCard shadow-2xl border border-gray-100 dark:border-brand-darkBorder flex flex-col"
+                    >
+                        <div className="px-5 py-4 border-b border-gray-100 dark:border-brand-darkBorder">
+                            <h2 id="tree-removal-title" className="text-lg font-extrabold text-red-600 dark:text-red-400">Review tree removal</h2>
+                            <p id="tree-removal-description" className="mt-1 text-sm text-[#6F6A78] dark:text-brand-darkMuted">
+                                This will remove <strong className="text-[#1F1D2B] dark:text-brand-darkText">{removalPreview.person?.name || name}</strong> from this tree.
+                            </p>
+                        </div>
+                        <div className="overflow-y-auto px-5 py-4 space-y-3">
+                            {removalPreview.removal_type === 'hide_tree_node' ? (
+                                <p className="rounded-2xl bg-blue-50 dark:bg-blue-500/10 p-3 text-sm text-blue-800 dark:text-blue-200">Only the automatically listed tree node will be hidden. The family membership and account will remain.</p>
+                            ) : removalPreview.removal_type === 'soft_hide_profile' ? (
+                                <p className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">This claimed profile will be hidden from the tree; its account will remain.</p>
+                            ) : (
+                                <p className="rounded-2xl bg-red-50 dark:bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200">This removal cannot currently be undone.</p>
+                            )}
+                            <div>
+                                <h3 className="text-sm font-bold text-[#1F1D2B] dark:text-brand-darkText">Also removed ({removalPreview.also_removed?.length || 0})</h3>
+                                {removalPreview.also_removed?.length ? (
+                                    <ul className="mt-2 max-h-48 overflow-y-auto rounded-2xl border border-gray-100 dark:border-brand-darkBorder divide-y divide-gray-100 dark:divide-brand-darkBorder">
+                                        {removalPreview.also_removed.map((person) => <li key={person.id} className="px-3 py-2 text-sm text-[#2A2734] dark:text-brand-darkText">{person.name}</li>)}
+                                    </ul>
+                                ) : <p className="mt-1 text-sm text-[#6F6A78] dark:text-brand-darkMuted">No other people will be removed.</p>}
+                            </div>
+                            <p className="text-xs text-[#6F6A78] dark:text-brand-darkMuted">If this family requires approval, the removal will be submitted for review.</p>
+                            {removalError ? <p role="alert" className="text-sm font-semibold text-red-600">{removalError}</p> : null}
+                        </div>
+                        <div className="flex gap-3 p-4 border-t border-gray-100 dark:border-brand-darkBorder">
+                            <button type="button" disabled={removing} onClick={() => { setRemovalPreview(null); setRemovalError(''); }} className="flex-1 h-11 rounded-full bg-gray-100 dark:bg-brand-darkBg text-[#4D4857] dark:text-brand-darkText font-bold disabled:opacity-60">Cancel</button>
+                            <button type="button" disabled={removing} onClick={confirmRemoval} className="flex-1 h-11 rounded-full bg-red-600 text-white font-bold disabled:opacity-60">{removing ? 'Removing…' : 'Confirm removal'}</button>
+                        </div>
+                    </section>
+                </div>
+            )}
         </div>
     );
 };
