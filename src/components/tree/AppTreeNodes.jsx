@@ -251,9 +251,10 @@ export const AppAddChildNode = ({ onClick }) => (
 
 export const AppTreeTabs = ({ value, onChange, onFilterClick, filterActive = false }) => {
     const tabs = [
+        { id: 'focus', label: treeText('tree.focusTree') },
+        { id: 'branch', label: treeText('tree.branchSubtree') },
+        { id: 'overview', label: treeText('tree.globalOverview') },
         { id: 'full', label: treeText('tree.fullView') },
-        { id: 'lineage', label: treeText('tree.directLineage') },
-        { id: 'birthdays', label: treeText('tree.birthdays') },
     ];
     return (
         <div className="flex items-center gap-2 min-w-0 px-1 pb-0.5">

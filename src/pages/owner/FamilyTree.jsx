@@ -33,7 +33,7 @@ const token = () => new URLSearchParams(window.location.search).get('token') || 
 const getTreeViewStorageKey = () => {
     const webviewSpaceId = window.location.pathname.match(/\/family-tree\/webview\/([^/]+)/)?.[1];
     const familySpaceId = webviewSpaceId || localStorage.getItem('currentFamilySpaceId') || 'default';
-    return `kincore_tree_view_mode_${familySpaceId}`;
+    return `kincore_tree_view_mode_v2_${familySpaceId}`;
 };
 
 const getPersonName = (p) =>
@@ -406,6 +406,12 @@ const FamilyTree = () => {
     const [memberDirectoryQuery, setMemberDirectoryQuery] = useState(null);
     const [pendingFocusMemberId, setPendingFocusMemberId] = useState(null);
     const [appProfileMember, setAppProfileMember] = useState(null);
+    const [focusMemberId, setFocusMemberId] = useState(null);
+    const [focusParentLevels, setFocusParentLevels] = useState(0);
+    const [focusDescendantLevels, setFocusDescendantLevels] = useState(0);
+    const [selectedBranchId, setSelectedBranchId] = useState('all');
+    const [branchPage, setBranchPage] = useState(0);
+    const [branchCatalog, setBranchCatalog] = useState([]);
 
     // UI
     const [zoom, setZoom] = useState(1);
@@ -507,8 +513,8 @@ const FamilyTree = () => {
     const treeViewStorageKey = getTreeViewStorageKey();
     const [treeViewMode, setTreeViewMode] = useState(() => {
         const savedMode = sessionStorage.getItem(treeViewStorageKey);
-        return ['full', 'lineage', 'birthdays'].includes(savedMode) ? savedMode : 'full';
-    }); // full | lineage | birthdays
+        return ['focus', 'branch', 'overview', 'full', 'lineage', 'birthdays'].includes(savedMode) ? savedMode : 'focus';
+    }); // focus | branch | overview | full | lineage | birthdays
     const [treeToolbarPanel, setTreeToolbarPanel] = useState(null); // menu | filter
     const [treeMemberFilter, setTreeMemberFilter] = useState('all'); // all | living | deceased
     const [relationshipFilter, setRelationshipFilter] = useState('all');
@@ -615,6 +621,25 @@ const FamilyTree = () => {
         return () => window.removeEventListener('familySpaceChanged', handleStorageChange);
     }, []);
 
+    useEffect(() => {
+        const loadBranches = async () => {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const familyId = activeFamilySpaceId || storedUser?.family_id || storedUser?.family_space_id || '';
+            if (!familyId) return;
+            try {
+                const response = await fetch(`${API}/branches/${encodeURIComponent(familyId)}`, {
+                    headers: { Authorization: `Bearer ${token()}` },
+                });
+                if (!response.ok) return;
+                const data = await response.json();
+                setBranchCatalog(Array.isArray(data) ? data : Array.isArray(data.branches) ? data.branches : []);
+            } catch (error) {
+                console.warn('[FamilyTree] Could not load branch catalog:', error);
+            }
+        };
+        loadBranches();
+    }, [activeFamilySpaceId]);
+
     /* ── Build hierarchy when data changes ── */
     useEffect(() => {
         if (persons.length > 0) {
@@ -624,7 +649,7 @@ const FamilyTree = () => {
 
     /* ── Compute SVG connector lines after render ── */
     const computeLines = useCallback(() => {
-        if (treeViewMode === 'birthdays') {
+        if (treeViewMode === 'birthdays' || treeViewMode === 'overview') {
             setSvgLines([]);
             return;
         }
@@ -748,6 +773,34 @@ const FamilyTree = () => {
 
     const totalMembers = persons.length;
     const totalGenerations = treeStructure.generations.length;
+    const branchGroups = useMemo(() => {
+        const groups = new Map();
+        persons.forEach((person) => {
+            const rawId = person.branch_id?.id || person.branch_id || person.branchId?.id || person.branchId || person.family_branches?.id || person.branch?.id;
+            const id = rawId ? String(rawId) : 'unassigned';
+            const name = person.family_branches?.name || person.branch?.name || person.branch_name || (id === 'unassigned' ? treeText('tree.unassignedBranch') : `Branch ${id.slice(0, 8)}`);
+            if (!groups.has(id)) groups.set(id, { id, name, members: [] });
+            groups.get(id).members.push(person);
+        });
+        branchCatalog.forEach((branch) => {
+            const id = String(branch.id ?? branch.branch_id ?? '');
+            if (!id) return;
+            if (!groups.has(id)) groups.set(id, { id, name: branch.name || branch.branch_name || `Branch ${id.slice(0, 8)}`, members: [] });
+            else groups.get(id).name = branch.name || branch.branch_name || groups.get(id).name;
+        });
+        return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }, [persons, branchCatalog]);
+    const activeBranch = branchGroups.find((branch) => branch.id === selectedBranchId);
+
+    useEffect(() => {
+        if (!persons.length) return;
+        const current = persons.find((person) => isYou(person, currentUserId)) || persons.find((person) => String(person.id) === String(currentUserId)) || persons[0];
+        setFocusMemberId((existing) => persons.some((person) => String(person.id) === String(existing)) ? existing : current?.id || null);
+        setSelectedBranchId((existing) => existing === 'all' || branchGroups.some((branch) => branch.id === existing) ? existing : 'all');
+    }, [persons, currentUserId, branchGroups]);
+
+    useEffect(() => setBranchPage(0), [selectedBranchId, treeMemberFilter, persons]);
+
     const upcomingBirthdays = useMemo(
         () => treeMemberFilter === 'deceased' ? [] : getUpcomingBirthdays(persons),
         [persons, treeMemberFilter]
@@ -756,6 +809,28 @@ const FamilyTree = () => {
     const visibleGenerations = useMemo(() => {
         const gens = treeStructure.generations || [];
         let viewGenerations = gens;
+        if (treeViewMode === 'focus') {
+            const anchorId = focusMemberId || persons.find((person) => isYou(person, currentUserId))?.id || persons[0]?.id;
+            const keep = new Set(anchorId ? [anchorId] : []);
+            const expand = (levels, relationMap) => {
+                let frontier = new Set(anchorId ? [anchorId] : []);
+                for (let level = 0; level < levels; level += 1) {
+                    const next = new Set();
+                    frontier.forEach((id) => (relationMap[id] || []).forEach((relatedId) => {
+                        if (!keep.has(relatedId)) next.add(relatedId);
+                    }));
+                    next.forEach((id) => keep.add(id));
+                    frontier = next;
+                    if (!frontier.size) break;
+                }
+            };
+            if (anchorId) {
+                expand(focusParentLevels, treeStructure.parentsOf);
+                expand(focusDescendantLevels, treeStructure.lineageChildrenOf);
+                [...keep].forEach((id) => (treeStructure.spouseOf[id] || []).forEach((spouseId) => keep.add(spouseId)));
+            }
+            viewGenerations = gens.map((gen) => gen.filter((person) => keep.has(person.id))).filter((gen) => gen.length > 0);
+        }
         if (treeViewMode === 'lineage' && currentUserId) {
             const youPerson = persons.find((p) => isYou(p, currentUserId)) || selectedMember;
             if (youPerson?.id) {
@@ -786,14 +861,24 @@ const FamilyTree = () => {
                     .filter((gen) => gen.length > 0);
             }
         }
-        if (!isAppView || treeMemberFilter === 'all') return viewGenerations;
-        return viewGenerations
+        if (treeViewMode === 'branch' && selectedBranchId !== 'all') {
+            const branchIds = new Set((activeBranch?.members || []).map((person) => person.id));
+            viewGenerations = viewGenerations.map((gen) => gen.filter((person) => branchIds.has(person.id))).filter((gen) => gen.length > 0);
+        }
+        if (isAppView && treeMemberFilter !== 'all') {
+            viewGenerations = viewGenerations
             .map((gen) => gen.filter((p) => {
                 const deceased = getStatus(p).isDeceased;
                 return treeMemberFilter === 'deceased' ? deceased : !deceased;
             }))
             .filter((gen) => gen.length > 0);
-    }, [treeStructure, treeViewMode, currentUserId, persons, selectedMember, isAppView, treeMemberFilter]);
+        }
+        if (treeViewMode === 'branch') {
+            const pageSize = 4;
+            return viewGenerations.slice(branchPage * pageSize, (branchPage + 1) * pageSize);
+        }
+        return viewGenerations;
+    }, [treeStructure, treeViewMode, currentUserId, persons, selectedMember, isAppView, treeMemberFilter, focusMemberId, focusParentLevels, focusDescendantLevels, selectedBranchId, activeBranch, branchPage]);
     visibleGenerationsRef.current = visibleGenerations;
 
     useEffect(() => {
@@ -868,6 +953,11 @@ const FamilyTree = () => {
     const handleNodeClick = (person) => {
         const mapped = mapToMember(person);
         setSelectedMember(mapped);
+        if (treeViewMode === 'focus') {
+            setFocusMemberId(person.id);
+            setFocusParentLevels(0);
+            setFocusDescendantLevels(0);
+        }
         if (isAppView) {
             setAppProfileMember(mapped);
         }
@@ -879,7 +969,10 @@ const FamilyTree = () => {
         setSelectedMember(mapped);
         setAppProfileMember(mapped);
         setMemberSearchOpen(false);
-        setTreeViewMode('full');
+        setTreeViewMode('focus');
+        setFocusMemberId(person.id);
+        setFocusParentLevels(0);
+        setFocusDescendantLevels(0);
         setTreeMemberFilter('all');
         setPendingFocusMemberId(person.id);
     };
@@ -987,9 +1080,26 @@ const FamilyTree = () => {
     const genIndex = selectedMember?.id
         ? treeStructure.generations.findIndex(gen => gen.some(p => p.id === selectedMember.id))
         : -1;
+    const branchMemberIds = new Set((selectedBranchId === 'all' ? persons : activeBranch?.members || []).map((person) => person.id));
+    const branchGenerationCount = treeStructure.generations.filter((generation) => generation.some((person) => {
+        if (!branchMemberIds.has(person.id)) return false;
+        if (!isAppView || treeMemberFilter === 'all') return true;
+        const deceased = getStatus(person).isDeceased;
+        return treeMemberFilter === 'deceased' ? deceased : !deceased;
+    })).length;
+    const branchPageCount = Math.max(1, Math.ceil(branchGenerationCount / 4));
 
     /* ── Loading ── */
     if (loading) {
+        if (isAppView && treeViewMode === 'overview') {
+            return (
+                <div className="h-screen w-screen bg-[#F7F5F2] dark:bg-brand-darkBg p-5 pt-12 space-y-4" aria-label={treeText('tree.globalOverview')}>
+                    <div className="h-8 w-2/3 rounded-xl bg-gray-200 dark:bg-brand-darkBorder animate-pulse" />
+                    <div className="grid grid-cols-2 gap-3"><div className="h-24 rounded-2xl bg-gray-200 dark:bg-brand-darkBorder animate-pulse" /><div className="h-24 rounded-2xl bg-gray-200 dark:bg-brand-darkBorder animate-pulse" /></div>
+                    {[0, 1, 2].map((item) => <div key={item} className="h-20 rounded-2xl bg-gray-200 dark:bg-brand-darkBorder animate-pulse" />)}
+                </div>
+            );
+        }
         return (
             <div className={`flex items-center justify-center ${isAppView ? 'h-screen w-screen m-0' : 'h-full'} bg-white dark:bg-brand-darkBg`}>
                 <div className="flex flex-col items-center space-y-4">
@@ -1066,6 +1176,36 @@ const FamilyTree = () => {
                                 }}
                                 onFilterClick={() => setTreeToolbarPanel((panel) => panel === 'filter' ? null : 'filter')}
                             />
+                            {treeViewMode === 'focus' && (
+                                <div className="flex gap-2 overflow-x-auto pb-1">
+                                    <button type="button" onClick={() => setFocusParentLevels((level) => Math.max(0, level - 1))} disabled={focusParentLevels === 0} className="shrink-0 rounded-full bg-white/95 dark:bg-brand-darkCard px-3 py-2 text-xs font-semibold text-[#6F6A78] disabled:opacity-40 border border-[#E6E1DB] dark:border-brand-darkBorder">
+                                        − {treeText('tree.collapseParents')}
+                                    </button>
+                                    <button type="button" onClick={() => setFocusParentLevels((level) => Math.min(12, level + 1))} className="shrink-0 rounded-full bg-white/95 dark:bg-brand-darkCard px-3 py-2 text-xs font-semibold text-[#FF6A2B] border border-[#E6E1DB] dark:border-brand-darkBorder">
+                                        + {treeText('tree.expandParents')}
+                                    </button>
+                                    <button type="button" onClick={() => setFocusDescendantLevels((level) => Math.max(0, level - 1))} disabled={focusDescendantLevels === 0} className="shrink-0 rounded-full bg-white/95 dark:bg-brand-darkCard px-3 py-2 text-xs font-semibold text-[#6F6A78] disabled:opacity-40 border border-[#E6E1DB] dark:border-brand-darkBorder">
+                                        − {treeText('tree.collapseDescendants')}
+                                    </button>
+                                    <button type="button" onClick={() => setFocusDescendantLevels((level) => Math.min(12, level + 1))} className="shrink-0 rounded-full bg-white/95 dark:bg-brand-darkCard px-3 py-2 text-xs font-semibold text-[#FF6A2B] border border-[#E6E1DB] dark:border-brand-darkBorder">
+                                        + {treeText('tree.expandDescendants')}
+                                    </button>
+                                </div>
+                            )}
+                            {treeViewMode === 'branch' && (
+                                <div className="flex items-center gap-2 rounded-2xl bg-white/95 dark:bg-brand-darkCard p-2 border border-[#E6E1DB] dark:border-brand-darkBorder">
+                                    <label htmlFor="tree-branch-select" className="sr-only">{treeText('tree.branch')}</label>
+                                    <select id="tree-branch-select" value={selectedBranchId} onChange={(event) => setSelectedBranchId(event.target.value)} className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm font-semibold text-[#1F1D2B] dark:text-brand-darkText">
+                                        <option value="all">{treeText('tree.allBranches')}</option>
+                                        {branchGroups.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                                    </select>
+                                    {branchPageCount > 1 && <>
+                                        <button type="button" onClick={() => setBranchPage((page) => Math.max(0, page - 1))} disabled={branchPage === 0} className="px-2 py-1 text-sm font-bold disabled:opacity-40" aria-label={treeText('tree.previousPage')}>‹</button>
+                                        <span className="whitespace-nowrap text-[11px] text-[#6F6A78]">{treeText('tree.pageOf', { page: branchPage + 1, pages: branchPageCount })}</span>
+                                        <button type="button" onClick={() => setBranchPage((page) => Math.min(branchPageCount - 1, page + 1))} disabled={branchPage >= branchPageCount - 1} className="px-2 py-1 text-sm font-bold disabled:opacity-40" aria-label={treeText('tree.nextPage')}>›</button>
+                                    </>}
+                                </div>
+                            )}
                             {treeToolbarPanel && (
                                 <div className="rounded-2xl border border-[#E6E1DB] dark:border-brand-darkBorder bg-white dark:bg-brand-darkCard p-3 shadow-xl" role="region" aria-label={treeToolbarPanel === 'menu' ? treeText('tree.menu') : treeText('tree.filters')}>
                                     <div className="flex items-center justify-between mb-2">
@@ -1079,6 +1219,9 @@ const FamilyTree = () => {
                                     {treeToolbarPanel === 'menu' ? (
                                         <div className="grid grid-cols-2 gap-2">
                                             {[
+                                                ['focus', treeText('tree.focusTree')],
+                                                ['branch', treeText('tree.branchSubtree')],
+                                                ['overview', treeText('tree.globalOverview')],
                                                 ['full', treeText('tree.fullView')],
                                                 ['lineage', treeText('tree.directLineage')],
                                                 ['birthdays', treeText('tree.birthdays')],
@@ -1181,7 +1324,7 @@ const FamilyTree = () => {
                         )}
                     </div>
                     */}
-                    {treeViewMode !== 'birthdays' && (isAppView ? (
+                    {treeViewMode !== 'birthdays' && treeViewMode !== 'overview' && (isAppView ? (
                         <>
                             <button
                                 onClick={() => handleZoom(0.1)}
@@ -1215,7 +1358,7 @@ const FamilyTree = () => {
                 </div>
 
                 {/* App Add Person FAB */}
-                {isAppView && (
+                {isAppView && treeViewMode !== 'overview' && (
                     <button
                         type="button"
                         onClick={() => {
@@ -1234,14 +1377,36 @@ const FamilyTree = () => {
 
                 {/* Pan / Zoom Canvas */}
                 <div
-                    className={`w-full h-full flex items-center justify-center ${treeViewMode !== 'birthdays' && isDragging ? 'cursor-grabbing' : treeViewMode !== 'birthdays' ? 'cursor-grab' : ''}`}
-                    onMouseDown={treeViewMode === 'birthdays' ? undefined : handleMouseDown}
-                    onMouseMove={treeViewMode === 'birthdays' ? undefined : handleMouseMove}
-                    onMouseUp={treeViewMode === 'birthdays' ? undefined : handleMouseUp}
-                    onMouseLeave={treeViewMode === 'birthdays' ? undefined : handleMouseUp}
-                    onWheel={treeViewMode === 'birthdays' ? undefined : handleWheel}
+                    className={`w-full h-full flex items-center justify-center ${!['birthdays', 'overview'].includes(treeViewMode) && isDragging ? 'cursor-grabbing' : !['birthdays', 'overview'].includes(treeViewMode) ? 'cursor-grab' : ''}`}
+                    onMouseDown={['birthdays', 'overview'].includes(treeViewMode) ? undefined : handleMouseDown}
+                    onMouseMove={['birthdays', 'overview'].includes(treeViewMode) ? undefined : handleMouseMove}
+                    onMouseUp={['birthdays', 'overview'].includes(treeViewMode) ? undefined : handleMouseUp}
+                    onMouseLeave={['birthdays', 'overview'].includes(treeViewMode) ? undefined : handleMouseUp}
+                    onWheel={['birthdays', 'overview'].includes(treeViewMode) ? undefined : handleWheel}
                 >
-                    {treeViewMode === 'birthdays' ? (
+                    {treeViewMode === 'overview' ? (
+                        <div className="w-full h-full overflow-y-auto px-4 pb-24 pt-44 sm:pt-48">
+                            <div className="mx-auto max-w-lg space-y-5">
+                                <header>
+                                    <p className="text-xs font-bold uppercase tracking-widest text-[#FF6A2B]">{treeText('tree.globalOverview')}</p>
+                                    <h2 className="mt-1 text-2xl font-extrabold text-[#1F1D2B] dark:text-brand-darkText">{familyName || 'Family Tree'}</h2>
+                                </header>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="rounded-2xl bg-white dark:bg-brand-darkCard border border-[#E6E1DB] dark:border-brand-darkBorder p-4"><p className="text-2xl font-extrabold text-[#FF6A2B]">{totalMembers}</p><p className="text-xs text-[#6F6A78] dark:text-brand-darkMuted">{treeText('tree.members')}</p></div>
+                                    <div className="rounded-2xl bg-white dark:bg-brand-darkCard border border-[#E6E1DB] dark:border-brand-darkBorder p-4"><p className="text-2xl font-extrabold text-[#FF6A2B]">{totalGenerations}</p><p className="text-xs text-[#6F6A78] dark:text-brand-darkMuted">{treeText('tree.generations')}</p></div>
+                                </div>
+                                <section className="space-y-3">
+                                    <h3 className="text-sm font-bold text-[#1F1D2B] dark:text-brand-darkText">{treeText('tree.branchSubtree')}</h3>
+                                    {branchGroups.length ? branchGroups.map((branch) => (
+                                        <button key={branch.id} type="button" onClick={() => { setSelectedBranchId(branch.id); setTreeViewMode('branch'); resetView(); }} className="w-full rounded-2xl bg-white dark:bg-brand-darkCard border border-[#E6E1DB] dark:border-brand-darkBorder p-4 text-left shadow-sm active:scale-[0.99]">
+                                            <span className="block font-bold text-[#1F1D2B] dark:text-brand-darkText">{branch.name}</span>
+                                            <span className="mt-1 block text-xs text-[#6F6A78] dark:text-brand-darkMuted">{branch.members.length} {treeText('tree.members')} · {treeStructure.generations.filter((generation) => generation.some((person) => branch.members.some((member) => member.id === person.id))).length} {treeText('tree.generations')}</span>
+                                        </button>
+                                    )) : <p className="rounded-2xl border border-dashed border-[#E6E1DB] p-5 text-sm text-[#6F6A78] dark:text-brand-darkMuted">{treeText('tree.noMembersFound')}</p>}
+                                </section>
+                            </div>
+                        </div>
+                    ) : treeViewMode === 'birthdays' ? (
                         <UpcomingBirthdaysPanel birthdays={upcomingBirthdays} onSelect={handleNodeClick} />
                     ) : (
                     <div
@@ -1292,7 +1457,7 @@ const FamilyTree = () => {
                         )}
 
                         {/* Tree Generations — each generation = ONE horizontal non-wrapping row */}
-                        <div className={`flex flex-col items-center ${isAppView ? 'space-y-[88px] pb-44 pt-36' : 'space-y-40 pb-32 pt-20'} relative z-10 min-w-max`}>
+                        <div className={`flex flex-col items-center ${isAppView ? 'space-y-[88px] pb-44 pt-52' : 'space-y-40 pb-32 pt-20'} relative z-10 min-w-max`}>
                             {(isAppView ? visibleGenerations : treeStructure.generations).length > 0 ? (
                                 (isAppView ? visibleGenerations : treeStructure.generations).map((gen, genIdx, allGens) => {
                                     if (isAppView) {
@@ -1361,6 +1526,8 @@ const FamilyTree = () => {
                                         </div>
                                     );
                                 })
+                            ) : (isAppView && treeViewMode === 'branch' && persons.length > 0 && treeMemberFilter === 'all') ? (
+                                <div className="py-24 text-center text-sm font-semibold text-gray-500 dark:text-brand-darkMuted">{treeText('tree.noBranchMembers')}</div>
                             ) : (isAppView && persons.length > 0 && treeMemberFilter !== 'all') ? (
                                 <div className="flex flex-col items-center gap-4 py-24 text-center">
                                     <p className="text-sm font-semibold text-gray-500 dark:text-brand-darkMuted">{treeText('tree.noFilterMatches')}</p>
