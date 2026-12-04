@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
+import MigrationGeographicMap from './MigrationGeographicMap';
+import CreateMigrationPoint from './CreateMigrationPoint';
+import { migrationCoordinates } from './migrationCoordinates';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
 
@@ -18,20 +21,12 @@ const yearOf = (point) => {
     return '';
 };
 
-const sortKey = (point) => {
-    const raw = point.date_value || point.date_range_start || '';
-    const time = Date.parse(raw);
-    return Number.isNaN(time) ? 0 : time;
-};
-
 const initials = (label) => {
     const parts = String(label || '').trim().split(/\s+/).filter(Boolean);
     if (!parts.length) return '•';
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 };
-
-const cityOf = (location) => String(location || '').split(',')[0].trim();
 
 const MigrationMapWebview = () => {
     const { familySpaceId } = useParams();
@@ -71,39 +66,59 @@ const MigrationMapWebview = () => {
     const [error, setError] = useState(null);
     const [query, setQuery] = useState('');
     const [branch, setBranch] = useState('all');
-    const [zoom, setZoom] = useState(1);
+    const [canManage, setCanManage] = useState(false);
+    const [editor, setEditor] = useState(null);
+    const [revision, setRevision] = useState(0);
+    const token = searchParams.get('token') || localStorage.getItem('token');
     const trackRef = useRef(null);
 
     useEffect(() => {
+        if (!familySpaceId) return;
+        const abort = new AbortController();
+        const family = encodeURIComponent(familySpaceId);
+        const options = { headers: { Authorization: `Bearer ${token || ''}` }, signal: abort.signal };
+
         const fetchWebviewData = async () => {
             try {
                 setLoading(true);
-                const token = searchParams.get('token') || localStorage.getItem('token');
-                if (!familySpaceId) {
-                    setError('No family space ID provided');
-                    setLoading(false);
-                    return;
-                }
-                const headers = { Authorization: `Bearer ${token || ''}` };
-                const response = await fetch(`${API_BASE}/families/${familySpaceId}/migration-map`, { headers });
+                setError(null);
+                const response = await fetch(`${API_BASE}/families/${family}/migration-map`, options);
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
                     throw new Error(errData.error || 'Failed to fetch migration map');
                 }
                 const data = await response.json();
+                if (abort.signal.aborted) return;
                 const nextStories = Array.isArray(data.stories) ? data.stories : [];
                 setMigrationPoints(data.migration_data || []);
                 setStories(nextStories);
-                setSelectedId(nextStories[0]?.id || null);
+                setSelectedId(id => nextStories.some(story => story.id === id) ? id : nextStories[0]?.id || null);
             } catch (err) {
-                console.error('Error in migration map webview:', err);
-                setError(err.message);
+                if (!abort.signal.aborted) setError(err.message);
             } finally {
-                setLoading(false);
+                if (!abort.signal.aborted) setLoading(false);
             }
         };
         fetchWebviewData();
-    }, [familySpaceId, searchParams]);
+        return () => abort.abort();
+    }, [familySpaceId, token, revision]);
+
+    useEffect(() => {
+        if (!familySpaceId || !token) return;
+        const abort = new AbortController();
+        setCanManage(false);
+        fetch(`${API_BASE}/family-admin/${encodeURIComponent(familySpaceId)}/migration-map?capability=manage`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: abort.signal
+        }).then(response => response.ok ? response.json() : null)
+            .then(data => {
+                if (!abort.signal.aborted) {
+                    setCanManage(data?.can_manage === true && data.family_space_id === familySpaceId);
+                }
+            })
+            .catch(() => {});
+        return () => abort.abort();
+    }, [familySpaceId, token]);
 
     useEffect(() => {
         const root = document.documentElement;
@@ -117,42 +132,16 @@ const MigrationMapWebview = () => {
         };
     }, [dark, color.page]);
 
-    const stops = useMemo(() => {
-        const ordered = [...migrationPoints].sort((a, b) => sortKey(a) - sortKey(b));
-        const list = [];
-        const pushStop = (location, year, point) => {
-            const name = String(location || '').trim();
-            if (!name) return;
-            const previous = list[list.length - 1];
-            if (previous && previous.location.toLowerCase() === name.toLowerCase()) {
-                if (!previous.year && year) previous.year = year;
-                return;
-            }
-            list.push({
-                id: `${point.id}-${list.length}`,
-                pointId: point.id,
-                location: name,
-                year: year || '',
-                branches: point.branches || []
-            });
-        };
-        ordered.forEach((point) => {
-            const year = yearOf(point);
-            pushStop(point.from_location, year, point);
-            pushStop(point.to_location, year, point);
+    const visiblePoints = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return migrationPoints.filter(point => {
+            const branches = Array.isArray(point.branches) ? point.branches : [];
+            if (branch === 'paternal' && branches.length &&
+                !branches.some(item => /paternal|father/i.test(String(item)))) return false;
+            return !needle || `${point.from_location || ''} ${point.to_location || ''} ${yearOf(point)} ${point.title || ''}`
+                .toLowerCase().includes(needle);
         });
-        return list;
-    }, [migrationPoints]);
-
-    const needle = query.trim().toLowerCase();
-    const visibleStops = stops.filter((stop) => {
-        if (branch === 'paternal' && Array.isArray(stop.branches) && stop.branches.length > 0) {
-            const paternal = stop.branches.some((item) => /paternal|father/i.test(String(item)));
-            if (!paternal) return false;
-        }
-        if (!needle) return true;
-        return `${stop.location} ${stop.year}`.toLowerCase().includes(needle);
-    });
+    }, [migrationPoints, branch, query]);
 
     const selected = stories.find((story) => story.id === selectedId) || stories[0] || null;
     const years = stories.map((story) => Number(story.year)).filter((year) => !Number.isNaN(year) && year > 0);
@@ -176,12 +165,18 @@ const MigrationMapWebview = () => {
         }
     };
 
-    const imageFor = (stop) => {
-        const match = stories.find((story) => story.image && Number(story.year) === Number(stop.year));
-        if (match?.image) return match.image;
-        if (selected?.image && selected.source === 'migration' && stop.pointId === selected.id) return selected.image;
-        return null;
-    };
+    if (editor && canManage) {
+        return (
+            <div className="min-h-screen px-4 py-3" style={{ background: color.page }}>
+                <CreateMigrationPoint point={editor.point} familySpaceId={familySpaceId} authToken={token}
+                    onCancel={() => setEditor(null)}
+                    onSaved={() => {
+                        setEditor(null);
+                        setRevision(value => value + 1);
+                    }} />
+            </div>
+        );
+    }
 
     if (error) {
         return (
@@ -191,14 +186,6 @@ const MigrationMapWebview = () => {
         );
     }
 
-    const width = 360;
-    const height = 230;
-    const placed = (visibleStops.length ? visibleStops : stops).map((stop, index, list) => {
-        const span = Math.max(list.length - 1, 1);
-        const x = list.length === 1 ? width / 2 : 78 + (index * (width - 156)) / span;
-        const y = index % 2 === 0 ? 118 : 78;
-        return { ...stop, x, y, arrival: index === 0 };
-    });
     const yearSpan = Math.max(trackMax - trackMin, 1);
     const clampedThumb = Math.min(100, Math.max(0, thumb));
     const ticks = [
@@ -240,7 +227,7 @@ const MigrationMapWebview = () => {
             </label>
 
             <div className="relative mt-3">
-                <div className="flex items-center gap-2 pr-14">
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={() => setBranch('all')}
@@ -269,83 +256,52 @@ const MigrationMapWebview = () => {
                     </button>
                 </div>
 
-                <div className="absolute right-0 top-0 z-10 flex flex-col overflow-hidden rounded-2xl shadow-sm" style={{ background: color.card }}>
-                    <button type="button" onClick={() => setZoom((value) => Math.min(1.6, value + 0.15))} className="grid h-9 w-9 place-items-center text-lg text-[#FF6A2B]" aria-label="Zoom in">+</button>
-                    <button type="button" onClick={() => setZoom((value) => Math.max(0.8, value - 0.15))} className="grid h-9 w-9 place-items-center border-t text-lg text-[#FF6A2B]" style={{ borderColor: color.line }} aria-label="Zoom out">−</button>
+                <div className="relative mt-3 h-[320px] overflow-hidden rounded-2xl sm:h-[400px]">
+                    <MigrationGeographicMap points={visiblePoints} onSelect={point => setSelectedId(point.id)} />
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setZoom(1)}
-                    className="absolute right-0 top-[86px] z-10 grid h-9 w-9 place-items-center rounded-full text-[#FF6A2B] shadow-sm"
-                    style={{ background: color.card }}
-                    aria-label="Reset map"
-                >
-                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-                        <circle cx="12" cy="12" r="3" />
-                        <path d="M12 3v3M12 18v3M3 12h3M18 12h3" strokeLinecap="round" />
-                    </svg>
-                </button>
-
-                <div className="relative mx-auto mt-2 w-full overflow-hidden" style={{ aspectRatio: `${width} / ${height}` }}>
-                    {loading ? (
-                        <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#FF6A2B] border-t-transparent" />
-                        </div>
-                    ) : placed.length === 0 ? (
-                        <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
-                            <p className="text-[12px] font-semibold" style={{ color: color.muted }}>No migration stops yet</p>
-                        </div>
-                    ) : (
-                        <div className="h-full w-full origin-center" style={{ transform: `scale(${zoom})` }}>
-                            <svg className="absolute inset-0 h-full w-full" viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg">
-                                {placed.slice(1).map((stop, index) => {
-                                    const from = placed[index];
-                                    const midX = (from.x + stop.x) / 2;
-                                    const midY = Math.min(from.y, stop.y) - 48;
-                                    return (
-                                        <path
-                                            key={`route-${stop.id}`}
-                                            d={`M ${from.x} ${from.y} Q ${midX} ${midY} ${stop.x} ${stop.y}`}
-                                            fill="none"
-                                            stroke="#FF8A5B"
-                                            strokeWidth="2"
-                                            strokeDasharray="1.2 5"
-                                            strokeLinecap="round"
-                                        />
-                                    );
-                                })}
-                            </svg>
-                            {placed.map((stop) => {
-                                const photo = imageFor(stop);
+                {loading && <p role="status" className="py-2 text-sm">Loading migration points…</p>}
+                {!loading && visiblePoints.length === 0 && (
+                    <p className="py-2 text-sm" style={{ color: color.muted }}>
+                        {migrationPoints.length ? 'No migration points match this filter.' : 'No migration points yet.'}
+                    </p>
+                )}
+                {canManage && !loading && (
+                    <button type="button" onClick={() => setEditor({})}
+                        className="my-3 rounded-lg bg-[#FF6A2B] px-3 py-2 text-sm font-semibold text-white">
+                        Add Migration Point
+                    </button>
+                )}
+                {!loading && visiblePoints.length > 0 && (
+                    <details className="my-3 rounded-xl p-3" style={{ background: color.card }}>
+                        <summary className="cursor-pointer text-sm font-semibold">Migration Points ({visiblePoints.length})</summary>
+                        <ul className="mt-2 divide-y" style={{ borderColor: color.line }}>
+                            {visiblePoints.map(point => {
+                                const hasFrom = migrationCoordinates(point.from_lat, point.from_lng);
+                                const hasTo = migrationCoordinates(point.to_lat, point.to_lng);
                                 return (
-                                    <button
-                                        key={stop.id}
-                                        type="button"
-                                        onClick={() => chooseYear(stop.year)}
-                                        className="absolute -translate-x-1/2 -translate-y-1/2 text-center"
-                                        style={{ left: `${(stop.x / width) * 100}%`, top: `${(stop.y / height) * 100}%` }}
-                                    >
-                                        <span className="relative mx-auto grid h-14 w-14 place-items-center overflow-hidden rounded-full border-[3px] border-[#FF6A2B] bg-[#FFE8DC] shadow-sm">
-                                            {photo ? (
-                                                <img src={photo} alt="" className="h-full w-full object-cover" />
-                                            ) : (
-                                                <span className="text-[13px] font-bold text-[#FF6A2B]">{initials(cityOf(stop.location))}</span>
+                                    <li key={point.id} className="flex items-center justify-between gap-2 py-2">
+                                        <button type="button" onClick={() => setSelectedId(point.id)} className="text-left text-sm">
+                                            <span className="block font-semibold">{point.title || 'Migration'}</span>
+                                            <span className="block text-xs" style={{ color: color.muted }}>
+                                                {point.from_location || 'Unknown origin'} → {point.to_location || 'Unknown destination'}
+                                            </span>
+                                            {(!hasFrom || !hasTo) && (
+                                                <span className="block text-xs" style={{ color: color.muted }}>Missing map coordinates</span>
                                             )}
-                                            {stop.arrival && (
-                                                <span className="absolute -bottom-1 rounded-full px-1.5 py-[1px] text-[8px] font-bold text-[#FF6A2B]" style={{ background: color.soft }}>
-                                                    Arrival
-                                                </span>
-                                            )}
-                                        </span>
-                                        <span className="mt-1 block max-w-[92px] truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: dark ? 'rgba(28,30,40,0.92)' : 'rgba(255,255,255,0.9)', color: color.muted }}>
-                                            {cityOf(stop.location)}{stop.year ? `, ${stop.year}` : ''}
-                                        </span>
-                                    </button>
+                                        </button>
+                                        {canManage && (
+                                            <button type="button" onClick={() => setEditor({ point })}
+                                                aria-label={`Edit ${point.title || 'Migration Point'}`}
+                                                className="rounded px-3 py-2 text-sm font-semibold text-[#C34515]">
+                                                Edit
+                                            </button>
+                                        )}
+                                    </li>
                                 );
                             })}
-                        </div>
-                    )}
-                </div>
+                        </ul>
+                    </details>
+                )}
             </div>
 
             {!loading && selected && (

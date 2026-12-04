@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, UserCheck, Baby, Globe, MapPin, Trash2 } from 'lucide-react';
+import { MapPin, Pencil, Trash2 } from 'lucide-react';
+import MigrationGeographicMap from './MigrationGeographicMap';
+import CreateMigrationPoint from './CreateMigrationPoint';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
 
-const TimelineItem = ({ point, onDelete, branchesMap = {}, personsMap = {}, historyMap = {} }) => {
+const TimelineItem = ({ point, onDelete, onEdit, branchesMap = {}, personsMap = {}, historyMap = {} }) => {
     // Determine the date display string
     let dateStr = 'Unknown Year';
     if (point.date_type === 'Exact Date' && point.date_value) {
@@ -36,6 +38,9 @@ const TimelineItem = ({ point, onDelete, branchesMap = {}, personsMap = {}, hist
                         <span className="text-[9px] font-black bg-orange-100 dark:bg-brand-orange/20 text-brand-orange px-2.5 py-1 rounded-lg uppercase tracking-wider">
                             {point.reason || 'Relocation'}
                         </span>
+                        <button type="button" onClick={() => onEdit(point)} title="Edit Migration Point" aria-label="Edit Migration Point" className="rounded-lg p-1.5 text-brand-orange hover:bg-orange-50">
+                            <Pencil size={14} />
+                        </button>
                         {onDelete && (
                             <button 
                                 onClick={() => onDelete(point.id)}
@@ -117,6 +122,7 @@ const TimelineItem = ({ point, onDelete, branchesMap = {}, personsMap = {}, hist
 
 const MigrationMap = () => {
     const navigate = useNavigate();
+    const [editingPoint, setEditingPoint] = useState(null);
     const [migrationPoints, setMigrationPoints] = useState([]);
     const [branchesMap, setBranchesMap] = useState({});
     const [personsMap, setPersonsMap] = useState({});
@@ -132,6 +138,7 @@ const MigrationMap = () => {
     const fetchMigrationData = async () => {
         try {
             setLoading(true);
+            setError(null);
             const user = JSON.parse(localStorage.getItem('user') || '{}');
             let familyId = localStorage.getItem('selected_family_id') || user?.family_id || user?.family_space_id || 'DEFAULT_FAMILY_ID';
             if (familyId === 'undefined' || familyId === 'null') familyId = 'DEFAULT_FAMILY_ID';
@@ -147,7 +154,7 @@ const MigrationMap = () => {
                 fetch(`${API_BASE}/family-admin/${familyId}/migration-map`, { headers: { 'Authorization': `Bearer ${token}` } }),
                 fetch(`${API_BASE}/family-admin/${familyId}/branches`, { headers: { 'Authorization': `Bearer ${token}` } }),
                 fetch(`${API_BASE}/family-admin/${familyId}/persons`, { headers: { 'Authorization': `Bearer ${token}` } }),
-                fetch(`${API_BASE}/history?family_space_id=${familyId}`, { headers: { 'Authorization': `Bearer ${token}` } })
+                fetch(`${API_BASE}/app/history?family_space_id=${encodeURIComponent(familyId)}`, { headers: { 'Authorization': `Bearer ${token}` } })
             ]);
 
             if (branchesRes.ok) {
@@ -212,27 +219,11 @@ const MigrationMap = () => {
         }
     };
 
-    // Calculate plotting coordinates in our 800x400 map box
-    const getCoords = (lat, lng) => {
-        // Map longitude [-180, 180] to [0, 800]
-        const x = (parseFloat(lng) + 180) * (800 / 360);
-        // Map latitude [-90, 90] to [400, 0] (y goes down in SVG)
-        const y = (90 - parseFloat(lat)) * (400 / 180);
-        return { x, y };
-    };
-
-    // Get nodes that have coordinates
-    const plottedNodes = migrationPoints
-        .map(p => {
-            const fromValid = p.from_lat && p.from_lng;
-            const toValid = p.to_lat && p.to_lng;
-            return {
-                ...p,
-                fromPt: fromValid ? getCoords(p.from_lat, p.from_lng) : null,
-                toPt: toValid ? getCoords(p.to_lat, p.to_lng) : null
-            };
-        })
-        .filter(p => p.fromPt || p.toPt);
+    if (editingPoint) {
+        return <CreateMigrationPoint point={editingPoint} familySpaceId={editingPoint.family_space_id}
+            onCancel={() => setEditingPoint(null)}
+            onSaved={() => { setEditingPoint(null); fetchMigrationData(); }} />;
+    }
 
     return (
         <div className="flex flex-col text-left">
@@ -241,100 +232,12 @@ const MigrationMap = () => {
                 <p className="text-sm font-medium text-gray-400 dark:text-gray-500 uppercase tracking-widest text-[10px]">Trace the ancestral movements across generations</p>
             </header>
 
-            {/* Map Integration */}
-            <section className="mb-16">
-                <div className="relative w-full h-[400px] bg-gray-900 dark:bg-brand-darkCard rounded-[2.5rem] border border-gray-800 overflow-hidden group shadow-xl">
-                    {/* Dark grid background */}
-                    <div className="absolute inset-0 opacity-10 pointer-events-none grayscale contrast-125">
-                        <div className="w-full h-full bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:25px_25px]"></div>
-                    </div>
-
-                    {/* Clean Simple World Outline Drawing in Map Background */}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-30 select-none pointer-events-none">
-                        <Globe size={180} className="text-white/10" />
-                    </div>
-
-                    <div className="absolute inset-0">
-                        {loading ? (
-                            <div className="absolute inset-0 flex items-center justify-center text-center">
-                                <div>
-                                    <div className="w-10 h-10 border-4 border-brand-orange border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-                                    <p className="text-gray-400 font-bold uppercase tracking-widest text-xs">Plotting Coordinates...</p>
-                                </div>
-                            </div>
-                        ) : plottedNodes.length > 0 ? (
-                            <svg className="w-full h-full p-8" viewBox="0 0 800 400" xmlns="http://www.w3.org/2000/svg">
-                                {/* Defs for custom gradients and markers */}
-                                <defs>
-                                    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                                        <path d="M 0 0 L 10 5 L 0 10 z" fill="#f97316" />
-                                    </marker>
-                                </defs>
-                                
-                                {/* Draw flight/migration path vectors */}
-                                {plottedNodes.map((p, idx) => {
-                                    if (p.fromPt && p.toPt) {
-                                        // Draw smooth quadratic bezier curve between origin and destination
-                                        const midX = (p.fromPt.x + p.toPt.x) / 2;
-                                        const midY = Math.min(p.fromPt.y, p.toPt.y) - 60; // arch curvature
-                                        return (
-                                            <path
-                                                key={`path-${idx}`}
-                                                d={`M ${p.fromPt.x} ${p.fromPt.y} Q ${midX} ${midY} ${p.toPt.x} ${p.toPt.y}`}
-                                                fill="none"
-                                                stroke="#f97316"
-                                                strokeWidth="2.5"
-                                                strokeDasharray="6 4"
-                                                markerEnd="url(#arrow)"
-                                                className="opacity-80 hover:opacity-100 transition-opacity"
-                                            />
-                                        );
-                                    }
-                                    return null;
-                                })}
-
-                                {/* Draw location pins / nodes */}
-                                {plottedNodes.map((p, idx) => (
-                                    <g key={`nodes-${idx}`} className="group/node">
-                                        {p.fromPt && (
-                                            <>
-                                                <circle cx={p.fromPt.x} cy={p.fromPt.y} r="10" fill="#f97316" className="opacity-25" />
-                                                <circle cx={p.fromPt.x} cy={p.fromPt.y} r="5" fill="#f97316" />
-                                                <text x={p.fromPt.x + 8} y={p.fromPt.y + 4} className="fill-gray-400 text-[8px] font-black uppercase tracking-widest pointer-events-none select-none">
-                                                    {p.from_location.substring(0, 12)}
-                                                </text>
-                                            </>
-                                        )}
-                                        {p.toPt && (
-                                            <>
-                                                <circle cx={p.toPt.x} cy={p.toPt.y} r="12" fill="#ef4444" className="opacity-20" />
-                                                <circle cx={p.toPt.x} cy={p.toPt.y} r="6" fill="#ef4444" />
-                                                <text x={p.toPt.x + 8} y={p.toPt.y + 4} className="fill-white text-[8px] font-black uppercase tracking-widest pointer-events-none select-none">
-                                                    {p.to_location.substring(0, 12)}
-                                                </text>
-                                            </>
-                                        )}
-                                    </g>
-                                ))}
-                            </svg>
-                        ) : (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-8">
-                                <Globe size={48} className="text-brand-orange/40 mb-4" />
-                                <h3 className="text-xs font-black text-white uppercase tracking-[0.3em] mb-2">No Plot-ready Data</h3>
-                                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest max-w-xs">Plotted nodes appear on the map when latitude & longitude coordinates are set.</p>
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="absolute bottom-6 left-6 flex flex-col gap-2">
-                        <div className="flex items-center gap-2 bg-black/40 backdrop-blur-md px-4 py-2 rounded-xl border border-gray-800 shadow-xl">
-                            <div className="w-2 h-2 rounded-full bg-brand-orange shadow-[0_0_8px_rgba(249,115,22,0.5)]"></div>
-                            <span className="text-[9px] font-black text-brand-darkText uppercase tracking-widest">
-                                {migrationPoints.length} Points Registered
-                            </span>
-                        </div>
-                    </div>
+            <section className="mb-10">
+                <div className="h-[400px] overflow-hidden rounded-[2.5rem] border border-gray-200 dark:border-brand-darkBorder">
+                    <MigrationGeographicMap points={migrationPoints} />
                 </div>
+                {loading && <p role="status" className="mt-2 text-sm">Loading migration points…</p>}
+                {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
             </section>
 
             {/* Timeline Section */}
@@ -363,6 +266,7 @@ const MigrationMap = () => {
                                 key={point.id}
                                 point={point}
                                 onDelete={handleDelete}
+                                onEdit={setEditingPoint}
                                 branchesMap={branchesMap}
                                 personsMap={personsMap}
                                 historyMap={historyMap}

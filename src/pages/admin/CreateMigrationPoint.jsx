@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { migrationCoordinates } from './migrationCoordinates';
+
 import {
     MapPin,
     Calendar,
@@ -15,6 +17,9 @@ import {
     ChevronDown,
     Search
 } from 'lucide-react';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
+const selectedLinks = (ids) => (ids || []).map(id => ({ id, name: id }));
 
 const InputField = ({ label, placeholder, type = "text", icon: Icon, value, onChange, error, required = false }) => (
     <div className="space-y-1.5 mb-5 text-left">
@@ -123,29 +128,33 @@ const MultiSelect = ({ label, placeholder, items = [], selectedItems = [], onAdd
     );
 };
 
-const CreateMigrationPoint = () => {
+const CreateMigrationPoint = ({ point, familySpaceId, authToken, onCancel, onSaved } = {}) => {
     const navigate = useNavigate();
-    const [formData, setFormData] = useState({
-        title: '',
-        fromLocation: '',
-        toLocation: '',
-        fromCoords: { lat: '', lng: '' },
-        toCoords: { lat: '', lng: '' },
-        reason: 'Relocation',
-        isBranchMigration: false,
-        dateType: 'Exact Date',
-        dateValue: '',
-        dateRange: { start: '', end: '' },
-        approximatePeriod: '',
-        description: '',
-        media: [],
-        branches: [],
-        persons: [],
-        historyChapters: [],
-        tags: [],
-        visibility: 'Family',
-        sources: ''
-    });
+    const close = onCancel || (() => navigate('/migration'));
+    const user = JSON.parse(localStorage.getItem('user') || '{}');
+    const familyId = familySpaceId || localStorage.getItem('selected_family_id') || user?.family_id || user?.family_space_id;
+    const token = authToken || localStorage.getItem('token');
+    const [formData, setFormData] = useState(() => ({
+        title: point?.title ?? '',
+        fromLocation: point?.from_location ?? '',
+        toLocation: point?.to_location ?? '',
+        fromCoords: { lat: point?.from_lat ?? '', lng: point?.from_lng ?? '' },
+        toCoords: { lat: point?.to_lat ?? '', lng: point?.to_lng ?? '' },
+        reason: point?.reason ?? 'Relocation',
+        isBranchMigration: point?.is_branch_migration ?? false,
+        dateType: point?.date_type ?? 'Exact Date',
+        dateValue: point?.date_value ?? '',
+        dateRange: { start: point?.date_range_start ?? '', end: point?.date_range_end ?? '' },
+        approximatePeriod: point?.approximate_period ?? '',
+        description: point?.description ?? '',
+        media: point?.media ?? [],
+        branches: selectedLinks(point?.branches),
+        persons: selectedLinks(point?.persons),
+        historyChapters: selectedLinks(point?.history_chapters),
+        tags: point?.tags ?? [],
+        visibility: point?.visibility ?? 'Family',
+        sources: point?.sources ?? ''
+    }));
 
     const [errors, setErrors] = useState({});
     const [availableBranches, setAvailableBranches] = useState([]);
@@ -196,10 +205,6 @@ const CreateMigrationPoint = () => {
 
         try {
             setUploading(true);
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
-            const familyId = localStorage.getItem('selected_family_id') || user?.family_id || user?.family_space_id || 'd8eefc0a-6497-4bf5-8077-f2b35a3ed5cd';
-            const token = localStorage.getItem('token');
-            const API_BASE = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
 
             const res = await fetch(`${API_BASE}/family-admin/${familyId}/media`, {
                 method: 'POST',
@@ -228,45 +233,63 @@ const CreateMigrationPoint = () => {
     useEffect(() => {
         const fetchRelations = async () => {
             try {
-                const user = JSON.parse(localStorage.getItem('user') || '{}');
-                const familyId = localStorage.getItem('selected_family_id') || user?.family_id || user?.family_space_id || 'd8eefc0a-6497-4bf5-8077-f2b35a3ed5cd';
-                const token = localStorage.getItem('token');
-                const API_BASE = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
 
                 const [branchesRes, personsRes, historyRes] = await Promise.all([
                     fetch(`${API_BASE}/family-admin/${familyId}/branches`, { headers: { 'Authorization': `Bearer ${token}` } }),
                     fetch(`${API_BASE}/family-admin/${familyId}/persons`, { headers: { 'Authorization': `Bearer ${token}` } }),
-                    fetch(`${API_BASE}/history?family_space_id=${familyId}`, { headers: { 'Authorization': `Bearer ${token}` } })
+                    fetch(`${API_BASE}/app/history?family_space_id=${encodeURIComponent(familyId)}`, { headers: { 'Authorization': `Bearer ${token}` } })
                 ]);
 
                 if (branchesRes.ok) {
                     const data = await branchesRes.json();
                     setAvailableBranches(data.branches || []);
+                    setFormData(prev => ({
+                        ...prev,
+                        branches: prev.branches.map(link => (data.branches || []).find(item => item.id === link.id) || link)
+                    }));
                 }
                 if (personsRes.ok) {
                     const data = await personsRes.json();
                     setAvailablePersons(data.persons || []);
+                    setFormData(prev => ({
+                        ...prev,
+                        persons: prev.persons.map(link => (data.persons || []).find(item => item.id === link.id) || link)
+                    }));
                 }
                 if (historyRes.ok) {
                     const data = await historyRes.json();
                     setAvailableHistory(data || []);
+                    setFormData(prev => ({
+                        ...prev,
+                        historyChapters: prev.historyChapters.map(link => (data || []).find(item => item.id === link.id) || link)
+                    }));
                 }
             } catch (err) {
                 console.error('Failed to fetch relations:', err);
             }
         };
 
-        fetchRelations();
-    }, []);
+        if (familyId && token) fetchRelations();
+    }, [familyId, token]);
 
     const handleAddMigration = async () => {
         const newErrors = {};
-        if (!formData.title) newErrors.title = 'Title is required';
-        if (!formData.fromLocation) newErrors.fromLocation = 'Start location is required';
-        if (!formData.toLocation) newErrors.toLocation = 'Destination is required';
+        if (!formData.title.trim()) newErrors.title = 'Title is required';
+        if (!formData.fromLocation.trim()) newErrors.fromLocation = 'Start location is required';
+        if (!formData.toLocation.trim()) newErrors.toLocation = 'Destination is required';
 
+        for (const key of ['fromCoords', 'toCoords']) {
+            const { lat, lng } = formData[key];
+            const hasLatitude = String(lat).trim() !== '';
+            const hasLongitude = String(lng).trim() !== '';
+            const previous = key === 'fromCoords' ? [point?.from_lat, point?.from_lng] : [point?.to_lat, point?.to_lng];
+            const unchanged = String(lat) === String(previous[0] ?? '') && String(lng) === String(previous[1] ?? '');
+            if ((hasLatitude || hasLongitude) && !migrationCoordinates(lat, lng) && !unchanged) {
+                newErrors[key] = 'Enter a valid latitude and longitude, or leave both blank.';
+            }
+        }
+        setErrors(newErrors);
         if (Object.keys(newErrors).length > 0) {
-            setErrors(newErrors);
             return;
         }
 
@@ -274,20 +297,20 @@ const CreateMigrationPoint = () => {
             setSubmitting(true);
             setSubmitError(null);
 
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
-            const familyId = localStorage.getItem('selected_family_id') || user?.family_id || user?.family_space_id || 'd8eefc0a-6497-4bf5-8077-f2b35a3ed5cd';
-            const token = localStorage.getItem('token');
-            const API_BASE = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
 
+            if (!familyId || !token) throw new Error('Select a family space and sign in before saving.');
             const payload = {
                 ...formData,
+                fromCoords: { lat: String(formData.fromCoords.lat), lng: String(formData.fromCoords.lng) },
+                toCoords: { lat: String(formData.toCoords.lat), lng: String(formData.toCoords.lng) },
                 branches: formData.branches.map(b => b.id),
                 persons: formData.persons.map(p => p.id),
                 historyChapters: formData.historyChapters.map(h => h.id)
             };
 
-            const response = await fetch(`${API_BASE}/family-admin/${familyId}/migration-map`, {
-                method: 'POST',
+            const resource = `${API_BASE}/family-admin/${encodeURIComponent(familyId)}/migration-map`;
+            const response = await fetch(point ? `${resource}/${encodeURIComponent(point.id)}` : resource, {
+                method: point ? 'PUT' : 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
@@ -300,7 +323,8 @@ const CreateMigrationPoint = () => {
                 throw new Error(errData.error || 'Failed to save migration point');
             }
 
-            navigate('/migration');
+            if (onSaved) onSaved();
+            else navigate('/migration');
         } catch (err) {
             console.error('Error saving migration point:', err);
             setSubmitError(err.message);
@@ -320,7 +344,7 @@ const CreateMigrationPoint = () => {
         <div className="flex flex-col min-h-[calc(100vh-100px)] max-w-2xl mx-auto w-full">
             <header className="mb-10 text-left">
                 <h2 className="text-gray-900 dark:text-brand-darkText text-sm font-bold opacity-30 dark:opacity-40 mb-1 uppercase tracking-widest">Migration Map</h2>
-                <h1 className="text-3xl font-extrabold text-gray-900 dark:text-brand-darkText">Add Migration Point</h1>
+                <h1 className="text-3xl font-extrabold text-gray-900 dark:text-brand-darkText">{point ? 'Edit Migration Point' : 'Add Migration Point'}</h1>
             </header>
 
             {submitError && (
@@ -368,7 +392,7 @@ const CreateMigrationPoint = () => {
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <InputField label="Latitude" placeholder="e.g. 40.7" value={formData.fromCoords.lat} onChange={(e) => setFormData({ ...formData, fromCoords: { ...formData.fromCoords, lat: e.target.value } })} />
-                                <InputField label="Longitude" placeholder="e.g. -74.0" value={formData.fromCoords.lng} onChange={(e) => setFormData({ ...formData, fromCoords: { ...formData.fromCoords, lng: e.target.value } })} />
+                                <InputField label="Longitude" placeholder="e.g. -74.0" value={formData.fromCoords.lng} error={errors.fromCoords} onChange={(e) => setFormData({ ...formData, fromCoords: { ...formData.fromCoords, lng: e.target.value } })} />
                             </div>
                         </div>
 
@@ -402,7 +426,7 @@ const CreateMigrationPoint = () => {
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <InputField label="Latitude" placeholder="e.g. 34.0" value={formData.toCoords.lat} onChange={(e) => setFormData({ ...formData, toCoords: { ...formData.toCoords, lat: e.target.value } })} />
-                                <InputField label="Longitude" placeholder="e.g. -118.2" value={formData.toCoords.lng} onChange={(e) => setFormData({ ...formData, toCoords: { ...formData.toCoords, lng: e.target.value } })} />
+                                <InputField label="Longitude" placeholder="e.g. -118.2" value={formData.toCoords.lng} error={errors.toCoords} onChange={(e) => setFormData({ ...formData, toCoords: { ...formData.toCoords, lng: e.target.value } })} />
                             </div>
                         </div>
                     </div>
@@ -528,7 +552,7 @@ const CreateMigrationPoint = () => {
                                                     <ImageIcon className="w-5 h-5" />
                                                 </div>
                                             )}
-                                            <span className="text-xs font-bold text-gray-700 dark:text-brand-darkText truncate max-w-[200px]">{item.name}</span>
+                                            <span className="text-xs font-bold text-gray-700 dark:text-brand-darkText truncate max-w-[200px]">{typeof item === 'string' ? item : item.name || 'Attachment'}</span>
                                         </div>
                                         <button
                                             type="button"
@@ -642,18 +666,18 @@ const CreateMigrationPoint = () => {
             {/* Sticky Actions */}
             <div className="sticky bottom-0 left-0 right-0 sm:static bg-white/90 dark:bg-brand-darkCard/90 backdrop-blur-md sm:bg-transparent border-t border-gray-100 dark:border-brand-darkBorder sm:border-none p-4 mt-8 flex flex-col-reverse sm:flex-row justify-end gap-3 z-30">
                 <button
-                    disabled={submitting}
-                    onClick={() => navigate('/migration')}
+                    disabled={submitting || uploading}
+                    onClick={close}
                     className="w-full sm:w-auto px-10 py-4 rounded-2xl font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-brand-darkBg hover:bg-gray-200 dark:hover:bg-brand-darkBorder transition-all uppercase text-sm tracking-widest disabled:opacity-50"
                 >
                     Cancel
                 </button>
                 <button
-                    disabled={submitting}
+                    disabled={submitting || uploading}
                     onClick={handleAddMigration}
                     className="w-full sm:w-auto px-12 py-4 rounded-2xl font-bold text-white bg-brand-orange shadow-lg shadow-brand-orange/25 hover:bg-orange-600 active:scale-95 transition-all uppercase text-sm tracking-widest disabled:opacity-50"
                 >
-                    {submitting ? 'Adding...' : 'Add Migration Point'}
+                    {submitting ? 'Saving…' : point ? 'Save Changes' : 'Add Migration Point'}
                 </button>
             </div>
         </div>
