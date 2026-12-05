@@ -1,38 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import {
-    TREE_WEBVIEW_TOKEN_KEY,
-} from '../../utils/treeWebviewNav';
+import { createTreeWebviewSession } from '../../utils/treeWebviewSession';
 
 const API_BASE = String(
     import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api',
 ).replace(/\/$/, '');
 
-const inFlightExchanges = new Map();
-
-const exchangeCode = (code) => {
-    if (inFlightExchanges.has(code)) return inFlightExchanges.get(code);
-
-    const request = fetch(`${API_BASE}/clantree/webview-auth/exchange`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({ code }),
-    }).then(async (response) => {
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || !payload.access_token) {
-            throw new Error(payload.error || 'Could not start the tree session.');
-        }
-        return payload;
-    }).finally(() => inFlightExchanges.delete(code));
-
-    inFlightExchanges.set(code, request);
-    return request;
-};
-
 const TreeWebviewAuthGate = ({ children }) => {
     const [handoffCode] = useState(
         () => new URLSearchParams(window.location.search).get('code'),
     );
+    const [startSession] = useState(() => createTreeWebviewSession({
+        code: handoffCode,
+        apiBase: API_BASE,
+        storage: window.sessionStorage,
+    }));
     const [status, setStatus] = useState(handoffCode ? 'loading' : 'ready');
 
     useEffect(() => {
@@ -50,20 +31,10 @@ const TreeWebviewAuthGate = ({ children }) => {
         }
         if (!handoffCode) return undefined;
 
-        try {
-            window.sessionStorage.removeItem(TREE_WEBVIEW_TOKEN_KEY);
-        } catch {
-            // The session write below will report unavailable storage as an error.
-        }
-
         let active = true;
-        exchangeCode(handoffCode)
-            .then((payload) => {
+        startSession()
+            .then(() => {
                 if (!active) return;
-                window.sessionStorage.setItem(
-                    TREE_WEBVIEW_TOKEN_KEY,
-                    payload.access_token,
-                );
                 setStatus('ready');
             })
             .catch(() => {
@@ -73,7 +44,7 @@ const TreeWebviewAuthGate = ({ children }) => {
         return () => {
             active = false;
         };
-    }, [handoffCode]);
+    }, [handoffCode, startSession]);
 
     if (status === 'ready') return children;
 
