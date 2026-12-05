@@ -251,12 +251,6 @@ const MediaRepository = () => {
             const personsData = await personsRes.json();
             const eventsData = await eventsRes.json();
 
-            console.log('>>> FETCH DATA SUCCESS:', {
-                mediaCount: (mediaData.media || []).length,
-                personsCount: (personsData || []).length,
-                eventsCount: (eventsData || []).length
-            });
-
             if (mediaRes.ok) setMedia(mediaData.media || []);
             if (dashRes.ok) setStats(dashData.stats || null);
             if (personsRes.ok) setPersons(personsData.persons || []);

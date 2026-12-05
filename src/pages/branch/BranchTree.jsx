@@ -203,8 +203,6 @@ const BranchTree = ({ branchId, familySpaceId }) => {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             const familyId = familySpaceId || storedUser?.family_id || storedUser?.family_space_id || '';
             
-            console.log(`[BranchTree] Fetching latest dynamic data for Branch: ${branchId}`);
-
             const res = await fetch(`${API}/clantree/data?family_space_id=${familyId}&t=${Date.now()}`, {
                 headers: { Authorization: `Bearer ${token()}` }
             });
@@ -235,7 +233,6 @@ const BranchTree = ({ branchId, familySpaceId }) => {
 
                 setPersons(branchMembers);
                 setRelationships(branchRels);
-                console.log(`[BranchTree] DYNAMIC UPDATE: Loaded ${branchMembers.length} members.`);
             }
         } catch (err) {
             console.error(err);

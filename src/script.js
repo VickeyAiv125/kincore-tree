@@ -76,4 +76,3 @@ const replacement2 =                                                     <div cl
 
 content = content.replace(target2, replacement2);
 fs.writeFileSync(file, content);
-console.log('Replaced');
