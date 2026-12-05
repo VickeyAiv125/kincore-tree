@@ -1,4 +1,16 @@
-/** Helpers for mobile WebView family-tree routes (`?view=app&token=...`). */
+export const TREE_WEBVIEW_TOKEN_KEY = 'kincore_tree_webview_token';
+
+export const getTreeWebviewToken = () => {
+    const isWebview = window.location.pathname.includes('/family-tree/webview');
+    if (isWebview) {
+        try {
+            return window.sessionStorage.getItem(TREE_WEBVIEW_TOKEN_KEY);
+        } catch {
+            return null;
+        }
+    }
+    return window.localStorage.getItem('token');
+};
 
 export const getTreeWebviewContext = () => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -6,35 +18,23 @@ export const getTreeWebviewContext = () => {
     const webviewIdx = pathParts.indexOf('webview');
     const spaceId = webviewIdx >= 0
         ? pathParts[webviewIdx + 1]
-        : (localStorage.getItem('currentFamilySpaceId')
-            || localStorage.getItem('selected_family_id')
+        : (window.localStorage.getItem('currentFamilySpaceId')
+            || window.localStorage.getItem('selected_family_id')
             || null);
-    const token = urlParams.get('token') || localStorage.getItem('token');
     const isAppView = urlParams.get('view') === 'app' || webviewIdx >= 0;
-    const appQuery = token
-        ? `view=app&token=${encodeURIComponent(token)}`
-        : 'view=app';
 
-    return { isAppView, spaceId, token, appQuery };
+    return { isAppView, spaceId, token: getTreeWebviewToken(), appQuery: 'view=app' };
 };
 
-export const treeWebviewHomePath = (spaceId, token) => {
-    const q = token
-        ? `?view=app&token=${encodeURIComponent(token)}`
-        : '?view=app';
-    return `/family-tree/webview/${spaceId}${q}`;
-};
+export const treeWebviewHomePath = (spaceId) =>
+    `/family-tree/webview/${spaceId}?view=app`;
 
-export const treeWebviewFormPath = (spaceId, formSlug, token) => {
-    const q = token
-        ? `?view=app&token=${encodeURIComponent(token)}`
-        : '?view=app';
-    return `/family-tree/webview/${spaceId}/${formSlug}${q}`;
-};
+export const treeWebviewFormPath = (spaceId, formSlug) =>
+    `/family-tree/webview/${spaceId}/${formSlug}?view=app`;
 
-export const navigateAfterTreeFormSave = (navigate, spaceId, token) => {
+export const navigateAfterTreeFormSave = (navigate, spaceId) => {
     if (spaceId) {
-        navigate(treeWebviewHomePath(spaceId, token));
+        navigate(treeWebviewHomePath(spaceId));
         return;
     }
     navigate('/owner/family-tree');

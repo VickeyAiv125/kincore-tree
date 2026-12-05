@@ -97,7 +97,7 @@ const AddChild = () => {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                    'Authorization': `Bearer ${token}`
                 },
                 body: JSON.stringify({
                     ...formData,
@@ -115,7 +115,7 @@ const AddChild = () => {
             }
 
             if (isAppView) {
-                navigateAfterTreeFormSave(navigate, spaceId, token);
+                navigateAfterTreeFormSave(navigate, spaceId);
             } else {
                 navigate('/owner/family-tree');
             }

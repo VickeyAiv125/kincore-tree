@@ -64,7 +64,7 @@ const AddTreeMember = () => {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${localStorage.getItem('token')}`
+                    Authorization: `Bearer ${token}`
                 },
                 body: JSON.stringify({
                     ...formData,
@@ -78,7 +78,7 @@ const AddTreeMember = () => {
             if (!res.ok) throw new Error(data.error || data.message || 'Failed to add member');
 
             if (isAppView) {
-                navigateAfterTreeFormSave(navigate, spaceId, token);
+                navigateAfterTreeFormSave(navigate, spaceId);
             } else {
                 navigate('/owner/family-tree');
             }

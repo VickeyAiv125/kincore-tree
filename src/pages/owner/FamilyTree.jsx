@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getTreeWebviewContext } from '../../utils/treeWebviewNav';
+import { getTreeWebviewContext, getTreeWebviewToken } from '../../utils/treeWebviewNav';
 import { formatParentRelationship, getTreeLanguage, treeText } from '../../utils/treeLocale';
 import { getUpcomingBirthdays } from '../../utils/upcomingBirthdays';
 import { useTheme } from '../../context/ThemeContext';
@@ -28,7 +28,7 @@ import {
    HELPERS
 ───────────────────────────────────────────── */
 const API = import.meta.env.VITE_API_BASE_URL || `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'}`;
-const token = () => new URLSearchParams(window.location.search).get('token') || localStorage.getItem('token');
+const token = () => getTreeWebviewToken();
 const getTreeViewStorageKey = () => {
     const webviewSpaceId = window.location.pathname.match(/\/family-tree\/webview\/([^/]+)/)?.[1];
     const familySpaceId = webviewSpaceId || localStorage.getItem('currentFamilySpaceId') || 'default';
@@ -543,8 +543,6 @@ const FamilyTree = () => {
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             const urlParams = new URLSearchParams(window.location.search);
-            const queryToken = urlParams.get('token');
-            if (queryToken) localStorage.setItem('token', queryToken);
 
             const pathParts = window.location.pathname.split('/').filter(Boolean);
             const webviewIdx = pathParts.indexOf('webview');

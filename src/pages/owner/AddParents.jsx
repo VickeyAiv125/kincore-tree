@@ -82,7 +82,7 @@ const AddParents = () => {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                    'Authorization': `Bearer ${token}`
                 },
                 body: JSON.stringify({
                     ...formData,
@@ -94,7 +94,7 @@ const AddParents = () => {
             if (!res.ok) throw new Error('Failed to add parent');
 
             if (isAppView) {
-                navigateAfterTreeFormSave(navigate, spaceId, token);
+                navigateAfterTreeFormSave(navigate, spaceId);
             } else {
                 navigate('/owner/family-tree');
             }

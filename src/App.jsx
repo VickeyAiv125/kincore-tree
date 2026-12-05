@@ -10,6 +10,7 @@ import { EventProvider } from './context/EventContext';
 import { BranchProvider } from './context/BranchContext';
 import { CouncilProvider } from './context/CouncilContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
+import TreeWebviewAuthGate from './components/auth/TreeWebviewAuthGate';
 import { BusinessProvider } from './context/BusinessContext';
 import * as P from './routes/lazyPages';
 
@@ -131,11 +132,11 @@ function App() {
         <Route path="/migration/add" element={<P.Layout><P.CreateMigrationPoint /></P.Layout>} />
         <Route path="/migration-map/webview/:familySpaceId/story/:storyId" element={<P.MigrationStoryDetail />} />
         <Route path="/migration-map/webview/:familySpaceId" element={<P.MigrationMapWebview />} />
-        <Route path="/family-tree/webview" element={<P.FamilyTree />} />
-        <Route path="/family-tree/webview/:familySpaceId" element={<P.FamilyTree />} />
-        <Route path="/family-tree/webview/:familySpaceId/add-child" element={<P.AddChild />} />
-        <Route path="/family-tree/webview/:familySpaceId/add-parent" element={<P.AddParents />} />
-        <Route path="/family-tree/webview/:familySpaceId/add-member" element={<P.AddTreeMember />} />
+        <Route path="/family-tree/webview" element={<TreeWebviewAuthGate><P.FamilyTree /></TreeWebviewAuthGate>} />
+        <Route path="/family-tree/webview/:familySpaceId" element={<TreeWebviewAuthGate><P.FamilyTree /></TreeWebviewAuthGate>} />
+        <Route path="/family-tree/webview/:familySpaceId/add-child" element={<TreeWebviewAuthGate><P.AddChild /></TreeWebviewAuthGate>} />
+        <Route path="/family-tree/webview/:familySpaceId/add-parent" element={<TreeWebviewAuthGate><P.AddParents /></TreeWebviewAuthGate>} />
+        <Route path="/family-tree/webview/:familySpaceId/add-member" element={<TreeWebviewAuthGate><P.AddTreeMember /></TreeWebviewAuthGate>} />
         <Route path="/kcc" element={<P.Layout><P.KCCCoin /></P.Layout>} />
         <Route path="/reports" element={<P.Layout><P.Reports /></P.Layout>} />
         <Route path="/policies" element={<P.Layout><P.Policies /></P.Layout>} />
