@@ -39,19 +39,36 @@ const P2PRow = ({ item, onApprove, onReject, onEdit, onDelete, loading }) => (
             <span className="text-sm font-black text-gray-800 dark:text-brand-darkText">{item.price ? `${parseFloat(item.price).toFixed(2)} KCC` : '—'}</span>
         </td>
         <td className="py-5 px-4">
-            {item.moderation_status === 'approved' ? (
+            {item.status === 'rejected' || item.family_moderation_status === 'rejected' || item.moderation_status === 'rejected' ? (
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[9px] font-black uppercase tracking-widest bg-rose-100 dark:bg-rose-500/10 text-rose-600">
+                    <XCircle size={10} /> Rejected
+                </span>
+            ) : item.moderation_status === 'approved' ? (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[9px] font-black uppercase tracking-widest bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600">
                     <CheckCircle size={10} /> Approved
                 </span>
+            ) : item.family_moderation_status === 'pending' ? (
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[9px] font-black uppercase tracking-widest bg-amber-100 dark:bg-amber-500/10 text-amber-600">
+                    <Clock size={10} /> Family Review
+                </span>
             ) : (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[9px] font-black uppercase tracking-widest bg-amber-100 dark:bg-amber-500/10 text-amber-600">
-                    <Clock size={10} /> Pending
+                    <Clock size={10} /> Marketplace Review
                 </span>
             )}
         </td>
         <td className="py-5 pl-4 pr-1">
-            {item.moderation_status === 'pending' ? (
-                <div className="flex gap-2">
+            <div className="flex gap-2">
+                    {item.family_moderation_status === 'pending' && item.moderation_status === 'pending' && (
+                    <button
+                        onClick={() => onApprove(item.id)}
+                        disabled={loading}
+                        className="flex items-center gap-1 text-[10px] font-extrabold text-emerald-600 uppercase tracking-widest hover:underline disabled:opacity-40"
+                    >
+                        <CheckCircle size={12} /> Approve
+                    </button>
+                    )}
+                    {item.family_moderation_status === 'pending' && item.moderation_status === 'pending' && (
                     <button
                         onClick={() => onReject(item.id)}
                         disabled={loading}
@@ -59,6 +76,7 @@ const P2PRow = ({ item, onApprove, onReject, onEdit, onDelete, loading }) => (
                     >
                         <XCircle size={12} /> Reject
                     </button>
+                    )}
                     <button
                         onClick={onEdit}
                         disabled={loading}
@@ -73,25 +91,7 @@ const P2PRow = ({ item, onApprove, onReject, onEdit, onDelete, loading }) => (
                     >
                         Delete
                     </button>
-                </div>
-            ) : (
-                <div className="flex gap-2">
-                    <button
-                        onClick={onEdit}
-                        disabled={loading}
-                        className="flex items-center gap-1 text-[10px] font-extrabold text-blue-500 uppercase tracking-widest hover:underline disabled:opacity-40"
-                    >
-                        Edit
-                    </button>
-                    <button
-                        onClick={onDelete}
-                        disabled={loading}
-                        className="flex items-center gap-1 text-[10px] font-extrabold text-red-500 uppercase tracking-widest hover:underline disabled:opacity-40"
-                    >
-                        Delete
-                    </button>
-                </div>
-            )}
+            </div>
         </td>
     </tr>
 );
@@ -456,7 +456,9 @@ const Mall = () => {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Action failed');
-            showToast(`Listing ${action}d successfully`);
+            showToast(action === 'approve'
+                ? 'Family approved the listing. It is now waiting for marketplace review.'
+                : `Listing ${action}ed successfully`);
             fetchP2P();
         } catch (err) {
             showToast(err.message, 'error');
@@ -496,8 +498,17 @@ const Mall = () => {
         return matchesSearch && matchesCategory;
     });
 
-    const pendingP2P = filteredP2PListings.filter(item => item.moderation_status === 'pending');
-    const approvedP2P = filteredP2PListings.filter(item => item.moderation_status === 'approved');
+    const pendingP2P = filteredP2PListings.filter(item =>
+        item.family_moderation_status === 'pending' && item.moderation_status === 'pending'
+    );
+    const awaitingMarketplaceReviewP2P = filteredP2PListings.filter(item =>
+        item.family_moderation_status === 'approved' &&
+        item.moderation_status === 'pending' &&
+        item.status === 'pending'
+    );
+    const approvedP2P = filteredP2PListings.filter(item =>
+        item.moderation_status === 'approved' && item.status === 'active'
+    );
 
     const p2pCategories = [...new Set(p2pListings.map(item => item.category).filter(Boolean))];
 
@@ -676,6 +687,11 @@ const Mall = () => {
 
                     {!p2pLoading && !p2pError && (
                         <div className="flex flex-col gap-8">
+                            {awaitingMarketplaceReviewP2P.length > 0 && (
+                                <div className="rounded-2xl border border-blue-100 bg-blue-50 px-5 py-4 text-sm text-blue-800 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
+                                    {awaitingMarketplaceReviewP2P.length} listing(s) passed family review and are waiting for marketplace review.
+                                </div>
+                            )}
                             {/* Pending Requests Section */}
                             <div>
                                 <h3 className="text-sm font-extrabold text-gray-800 dark:text-brand-darkText mb-4">Pending Requests</h3>
